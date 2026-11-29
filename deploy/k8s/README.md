@@ -5,6 +5,14 @@ Redis, Kafka và 5 cụm PostgreSQL. Kafka dùng Strimzi; PostgreSQL dùng
 CloudNativePG. Chưa có Payment Service hoặc Notification Service trong repo;
 topic cho chúng vẫn được tạo, nhưng thanh toán thật chưa được xử lý.
 
+Các ví dụ bên dưới dùng **Bash trên Ubuntu 24.04/Linux**, chạy từ thư mục gốc
+repo. Script `.sh` gọi Python 3 và chỉ dùng thư viện chuẩn; không cần PowerShell
+hoặc PyYAML để build/render. Các script `.ps1` vẫn được giữ cho máy Windows.
+
+Máy thực hiện bước build cần Docker và Buildx; máy render/triển khai cần Python 3,
+kubectl và Helm. Có thể build trên máy riêng hoặc CI rồi push image lên registry,
+không bắt buộc cài Docker lên tất cả worker Kubernetes.
+
 ## Kiến trúc và yêu cầu
 
 - Operator ở namespace riêng: `cnpg-system`, `strimzi-system`.
@@ -20,7 +28,7 @@ topic cho chúng vẫn được tạo, nhưng thanh toán thật chưa được 
   lập HA giữa các VM. Kiểm tra topology/zone và `WaitForFirstConsumer` của storage.
 - Các image ứng dụng phải có trên registry mà mọi worker truy cập được.
   Nếu registry private, tạo registry Secret trong namespace ứng dụng rồi truyền
-  `-ImagePullSecret <tên-secret>` cho Render; không commit registry credentials.
+  `--image-pull-secret <tên-secret>` cho Render; không commit registry credentials.
 
 Manifest dùng API Strimzi `kafka.strimzi.io/v1`, Kafka 4.3.1 và CloudNativePG v1.
 Bộ schema kiểm tra được ghim theo Strimzi 1.3.1, CloudNativePG 1.30.2,
@@ -58,7 +66,7 @@ tiếp DB; không đặt transaction-mode PgBouncer trước các kết nối n�
 Chạy từ thư mục gốc repo. Các lệnh trong tài liệu sẽ thay đổi cụm hiện tại;
 script Render chỉ tạo file và không kết nối Kubernetes API.
 
-```powershell
+```bash
 kubectl config current-context
 kubectl version
 kubectl get nodes
@@ -68,7 +76,7 @@ kubectl apply -f deploy/k8s/platform/namespace.yaml
 
 Nếu cụm đã có operator phù hợp thì dùng operator hiện có. Nếu chưa:
 
-```powershell
+```bash
 kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.2.yaml
 kubectl -n cnpg-system rollout status deployment/cnpg-controller-manager --timeout=300s
 
@@ -93,25 +101,46 @@ Nếu chưa có, cài theo tài liệu controller trước bước mở HTTPS.
 giá trị của nhóm. Tag phải mới cho mỗi lần thay code; không tái dùng một tag đang
 chạy vì manifest dùng `imagePullPolicy: IfNotPresent`.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File deploy/k8s/scripts/Build-Images.ps1 -Registry ghcr.io/my-team/rhds -Tag k8s-001 -Push
+```bash
+docker buildx version
+docker login ghcr.io
+
+bash deploy/k8s/scripts/build-images.sh \
+  --registry ghcr.io/my-team/rhds \
+  --tag k8s-001 \
+  --push
 ```
 
 Script build 7 image từ Dockerfile có sẵn. Mặc định `linux/amd64`; đổi
-`-Platform linux/arm64` nếu worker ARM. Với cụm khác kiến trúc hỗn hợp, dùng
-buildx builder hỗ trợ multi-platform và truyền `-Platform linux/amd64,linux/arm64`.
+`--platform linux/arm64` nếu worker ARM. Với cụm khác kiến trúc hỗn hợp, dùng
+buildx builder hỗ trợ multi-platform và truyền `--platform linux/amd64,linux/arm64`
+cùng `--push`. Bỏ `--push` để chỉ build/load vào Docker của máy build; các worker
+khác chưa truy cập được image đó cho tới khi bạn push lên registry.
 
 ## 3. Render theo thông số cụm
 
-```powershell
-powershell -ExecutionPolicy Bypass -File deploy/k8s/scripts/Render.ps1 -Registry ghcr.io/my-team/rhds -Tag k8s-001 -Profile ha -StorageClass YOUR_STORAGE_CLASS -Domain ride.example.com -GatewayClass YOUR_GATEWAY_CLASS
+Lấy tên StorageClass và GatewayClass thực tế trước:
+
+```bash
+kubectl get storageclass
+kubectl get gatewayclass
+
+bash deploy/k8s/scripts/render.sh \
+  --registry ghcr.io/my-team/rhds \
+  --tag k8s-001 \
+  --profile ha \
+  --storage-class YOUR_STORAGE_CLASS \
+  --domain ride.example.com \
+  --gateway-class YOUR_GATEWAY_CLASS
 ```
 
-Đổi `-Profile dev` để thử với ít tài nguyên. Bỏ `-StorageClass` nếu muốn dùng
+Thay registry, StorageClass, domain và GatewayClass bằng giá trị của nhóm. Dùng
+cùng registry/tag đã build ở bước 2. Đổi `--profile dev` để thử với ít tài nguyên.
+Bỏ `--storage-class` nếu muốn dùng
 StorageClass mặc định của cụm. StorageClass phải được chọn trước khi tạo PVC;
 không sửa storageClass của PVC đã có bằng cách apply lại.
 
-`-ImagePullSecret` áp dụng cho Deployment và migration Job, gồm cả token refresher.
+`--image-pull-secret` áp dụng cho Deployment và migration Job, gồm cả token refresher.
 Secret phải tồn tại trong namespace đó trước khi các Pod bắt đầu pull image.
 
 Kết quả nằm trong `deploy/k8s/.rendered/ha/`:
@@ -127,9 +156,11 @@ render từ checkout bạn tin cậy.
 
 Có thể kiểm tra offline trước khi dùng Kubernetes API:
 
-```powershell
-python -m pip install -r deploy/k8s/requirements-validation.txt
-python deploy/k8s/scripts/validate.py --download-schemas --profile ha
+```bash
+# Nếu máy chưa có Python/venv: sudo apt install python3 python3-venv
+python3 -m venv deploy/k8s/.rendered/validation-venv
+deploy/k8s/.rendered/validation-venv/bin/python -m pip install -r deploy/k8s/requirements-validation.txt
+deploy/k8s/.rendered/validation-venv/bin/python deploy/k8s/scripts/validate.py --download-schemas --profile ha
 ```
 
 Lần đầu cần Internet để tải schema chính thức. Những lần sau dùng cache.
@@ -139,8 +170,8 @@ trên cụm thật. Có thể chạy `kubectl apply --dry-run=server -f <file>` 
 
 ## 4. Tạo Secret và triển khai theo thứ tự
 
-```powershell
-powershell -ExecutionPolicy Bypass -File deploy/k8s/scripts/New-Secrets.ps1
+```bash
+bash deploy/k8s/scripts/new-secrets.sh
 kubectl apply -f deploy/k8s/.rendered/ha/infra.yaml
 kubectl -n rhds wait --for=condition=Ready clusters.postgresql.cnpg.io --all --timeout=900s
 kubectl -n rhds wait --for=condition=Ready kafka/rhds-kafka --timeout=900s
@@ -182,7 +213,7 @@ migration khi thêm/thay cột.
 Tạo certificate hợp lệ cho domain và Secret ở namespace ứng dụng, ví dụ từ
 certificate do nhóm quản lý hoặc cert-manager:
 
-```powershell
+```bash
 kubectl -n rhds create secret tls rhds-web-tls --cert=fullchain.pem --key=privkey.pem
 kubectl apply -f deploy/k8s/.rendered/ha/edge.yaml
 kubectl -n rhds get gateway,httproute
@@ -191,7 +222,7 @@ kubectl -n rhds get gateway,httproute
 Trỏ DNS domain tới địa chỉ Gateway. HTTPS cần thiết để trình duyệt cho phép
 GPS của driver trên domain từ xa. Trước khi có Gateway, có thể thử trên máy local:
 
-```powershell
+```bash
 kubectl -n rhds port-forward service/frontend 5173:80
 ```
 
