@@ -71,12 +71,11 @@ def configuration(options, stage, overlay):
         ):
             patches.append(patch(kind, [replace(path, options.storage_class, "add")], **target))
     if stage == "edge":
-        patches.append(patch("Gateway", [
-            replace("/spec/gatewayClassName", options.gateway_class),
-            replace("/spec/listeners/0/hostname", options.domain),
-            replace("/spec/listeners/1/hostname", options.domain),
+        patches.append(patch("Ingress", [
+            replace("/spec/ingressClassName", options.ingress_class),
+            replace("/spec/rules/0/host", options.domain),
+            replace("/spec/tls/0/hosts/0", options.domain),
         ], name="rhds-web"))
-        patches.append(patch("HTTPRoute", [replace("/spec/hostnames/0", options.domain)]))
     source = os.path.relpath(ROOT / "overlays" / options.profile / stage, overlay).replace(os.sep, "/")
     return {
         "apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization",
@@ -138,7 +137,7 @@ def main():
     renderer.add_argument("--storage-class", default="")
     renderer.add_argument("--namespace", default="rhds")
     renderer.add_argument("--domain", default="ride.example.com")
-    renderer.add_argument("--gateway-class", default="envoy")
+    renderer.add_argument("--ingress-class", default="nginx")
     renderer.add_argument("--image-pull-secret", default="")
     renderer.set_defaults(action=render)
     creator = commands.add_parser("new-secrets", help="Create the JWT Secret without replacing an existing key")

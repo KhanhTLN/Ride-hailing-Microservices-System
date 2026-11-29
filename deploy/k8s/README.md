@@ -19,7 +19,7 @@ không bắt buộc cài Docker lên tất cả worker Kubernetes.
 - Workload, Kafka, PostgreSQL và Secret ở `rhds`. Cùng namespace giúp dùng trực
   tiếp Secret do operator sinh; không cần sao chép mật khẩu/CA sang namespace khác.
 - Mọi Service nghiệp vụ, DB, Kafka và Redis đều chỉ dùng mạng nội bộ.
-- Gateway nhận HTTPS, chuyển vào frontend Nginx. Nginx giữ nguyên đường dẫn
+- Ingress NGINX nhận HTTPS, chuyển vào frontend Nginx. Frontend Nginx giữ nguyên đường dẫn
   `/backend/{user|driver|pricing|trip}/...` mà frontend hiện dùng.
 - CNI cần hỗ trợ NetworkPolicy. Backend HTTP chỉ nhận từ frontend; Driver gRPC
   chỉ nhận từ Trip/Matching; User gRPC nhận từ Driver; Pricing gRPC nhận từ Trip.
@@ -32,7 +32,8 @@ không bắt buộc cài Docker lên tất cả worker Kubernetes.
 
 Manifest dùng API Strimzi `kafka.strimzi.io/v1`, Kafka 4.3.1 và CloudNativePG v1.
 Bộ schema kiểm tra được ghim theo Strimzi 1.3.1, CloudNativePG 1.30.2,
-Gateway API 1.4.0 và Kubernetes 1.34. Xác nhận phiên bản Kubernetes của cụm trước
+và Kubernetes 1.34. Ingress dùng API chuẩn `networking.k8s.io/v1`.
+Xác nhận phiên bản Kubernetes của cụm trước
 khi cài operator; CloudNativePG 1.30 hỗ trợ Kubernetes 1.34–1.36.
 
 | Thành phần | `dev` | `ha` |
@@ -91,9 +92,9 @@ kubectl wait --for=condition=Established crd/kafkas.kafka.strimzi.io --timeout=1
 Nếu đổi namespace khỏi `rhds`, sửa cả `watchNamespaces` trong Helm values trước
 khi cài Strimzi. Không cài hai operator cùng quản lý một Kafka resource.
 
-Gateway cần Gateway API CRD và controller tương thích, ví dụ Envoy Gateway.
-Dùng controller do cụm đã cung cấp và lấy tên bằng `kubectl get gatewayclass`.
-Nếu chưa có, cài theo tài liệu controller trước bước mở HTTPS.
+Sử dụng Ingress NGINX Controller đã có trên cụm. Lấy tên IngressClass bằng
+`kubectl get ingressclass`; thông thường là `nginx`. Controller cần hoạt động
+và có đường nhận traffic HTTP/HTTPS từ bên ngoài trước bước mở HTTPS.
 
 ## 2. Build và push image
 
@@ -117,13 +118,13 @@ buildx builder hỗ trợ multi-platform và truyền `--platform linux/amd64,li
 cùng `--push`. Bỏ `--push` để chỉ build/load vào Docker của máy build; các worker
 khác chưa truy cập được image đó cho tới khi bạn push lên registry.
 
-## 3. Render theo thông số cụm
+## 3. Render theo thông số cụm với Ingress NGINX
 
-Lấy tên StorageClass và GatewayClass thực tế trước:
+Lấy tên StorageClass và IngressClass thực tế trước:
 
 ```bash
 kubectl get storageclass
-kubectl get gatewayclass
+kubectl get ingressclass
 
 bash deploy/k8s/scripts/render.sh \
   --registry ghcr.io/my-team/rhds \
@@ -131,14 +132,31 @@ bash deploy/k8s/scripts/render.sh \
   --profile ha \
   --storage-class YOUR_STORAGE_CLASS \
   --domain ride.example.com \
-  --gateway-class YOUR_GATEWAY_CLASS
+  --ingress-class nginx
 ```
 
-Thay registry, StorageClass, domain và GatewayClass bằng giá trị của nhóm. Dùng
+Thay registry, StorageClass và domain bằng giá trị của nhóm. Nếu IngressClass của
+cụm có tên khác `nginx`, truyền tên đó qua `--ingress-class`. Dùng
 cùng registry/tag đã build ở bước 2. Đổi `--profile dev` để thử với ít tài nguyên.
 Bỏ `--storage-class` nếu muốn dùng
 StorageClass mặc định của cụm. StorageClass phải được chọn trước khi tạo PVC;
 không sửa storageClass của PVC đã có bằng cách apply lại.
+
+Luồng truy cập sau khi triển khai:
+
+```text
+Trình duyệt → Ingress NGINX → frontend:80
+                              ├─ /                      → giao diện
+                              ├─ /backend/user/...      → user-service:8082
+                              ├─ /backend/driver/...    → driver-service:8081
+                              ├─ /backend/pricing/...   → pricing-service:8083
+                              └─ /backend/trip/...      → trip-service:8080
+```
+
+Ingress chuyển toàn bộ đường dẫn `/` vào frontend và giữ nguyên URI; frontend
+Nginx xử lý proxy `/backend/...`. Không thêm annotation `rewrite-target` cho
+Ingress này. `--domain` được dùng cho cả host routing và TLS; bước 5 tạo Secret
+`rhds-web-tls` trong cùng namespace. Render chỉ sinh file, chưa mở endpoint.
 
 `--image-pull-secret` áp dụng cho Deployment và migration Job, gồm cả token refresher.
 Secret phải tồn tại trong namespace đó trước khi các Pod bắt đầu pull image.
@@ -148,7 +166,7 @@ Kết quả nằm trong `deploy/k8s/.rendered/ha/`:
 - `infra.yaml`: PostgreSQL, Kafka, đủ 9 topic, Kafka users, Redis và token refresher.
 - `migrations.yaml`: SQL ConfigMap và 5 migration Jobs.
 - `apps.yaml`: ứng dụng, Services, probes và NetworkPolicies.
-- `edge.yaml`: Gateway HTTPS, HTTPRoute và redirect HTTP sang HTTPS.
+- `edge.yaml`: Ingress NGINX, host/domain, TLS và redirect HTTP sang HTTPS.
 
 Các file render được ignore trong Git. Script dùng `LoadRestrictionsNone` vì
 ConfigMap đọc SQL/Nginx từ chính các file chuẩn của repo ở thư mục khác; chỉ
@@ -216,11 +234,14 @@ certificate do nhóm quản lý hoặc cert-manager:
 ```bash
 kubectl -n rhds create secret tls rhds-web-tls --cert=fullchain.pem --key=privkey.pem
 kubectl apply -f deploy/k8s/.rendered/ha/edge.yaml
-kubectl -n rhds get gateway,httproute
+kubectl -n rhds get ingress rhds-web
+kubectl -n rhds describe ingress rhds-web
 ```
 
-Trỏ DNS domain tới địa chỉ Gateway. HTTPS cần thiết để trình duyệt cho phép
-GPS của driver trên domain từ xa. Trước khi có Gateway, có thể thử trên máy local:
+Trỏ DNS domain tới địa chỉ bên ngoài của Ingress NGINX Controller. Với cụm VM,
+địa chỉ này tùy cách controller đang được expose (LoadBalancer hoặc NodePort).
+HTTPS cần thiết để trình duyệt cho phép GPS của driver trên domain từ xa.
+Trước khi mở Ingress, có thể thử trên máy local:
 
 ```bash
 kubectl -n rhds port-forward service/frontend 5173:80
@@ -261,4 +282,4 @@ restart Matching/Trip, và theo dõi outbox/inbox cùng consumer lag.
 
 Tài liệu chính thức: [Strimzi](https://strimzi.io/docs/operators/1.3.1/deploying),
 [CloudNativePG](https://cloudnative-pg.io/docs/1.30/),
-[Gateway API](https://gateway-api.sigs.k8s.io/).
+[Ingress NGINX TLS](https://kubernetes.github.io/ingress-nginx/user-guide/tls/).

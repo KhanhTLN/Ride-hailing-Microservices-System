@@ -17,8 +17,6 @@ CACHE = ROOT / ".rendered" / "schemas"
 SOURCES = {
     "kubernetes.json": "https://raw.githubusercontent.com/kubernetes/kubernetes/v1.34.0/api/openapi-spec/swagger.json",
     "cnpg.yaml": "https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.2/config/crd/bases/postgresql.cnpg.io_clusters.yaml",
-    "gateway.yaml": "https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.4.0/config/crd/standard/gateway.networking.k8s.io_gateways.yaml",
-    "httproute.yaml": "https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.4.0/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml",
     **{f"{kind}.yaml": f"https://raw.githubusercontent.com/strimzi/strimzi-kafka-operator/1.3.1/install/cluster-operator/{number}-Crd-{kind}.yaml"
        for kind, number in (("kafka", "040"), ("kafkatopic", "043"), ("kafkauser", "044"), ("kafkanodepool", "045"))},
 }

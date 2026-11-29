@@ -5,7 +5,7 @@ param(
     [string]$StorageClass = '',
     [string]$Namespace = 'rhds',
     [string]$Domain = 'ride.example.com',
-    [string]$GatewayClass = 'envoy',
+    [string]$IngressClass = 'nginx',
     [string]$ImagePullSecret = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -63,16 +63,12 @@ foreach ($stage in @('infra', 'migrations', 'apps', 'edge')) {
     }
     if ($stage -eq 'edge') {
         $patches += @{
-            target = @{ kind = 'Gateway'; name = 'rhds-web' }
+            target = @{ kind = 'Ingress'; name = 'rhds-web' }
             patch = (ConvertTo-Json -InputObject @(
-                @{ op = 'replace'; path = '/spec/gatewayClassName'; value = $GatewayClass },
-                @{ op = 'replace'; path = '/spec/listeners/0/hostname'; value = $Domain },
-                @{ op = 'replace'; path = '/spec/listeners/1/hostname'; value = $Domain }
+                @{ op = 'replace'; path = '/spec/ingressClassName'; value = $IngressClass },
+                @{ op = 'replace'; path = '/spec/rules/0/host'; value = $Domain },
+                @{ op = 'replace'; path = '/spec/tls/0/hosts/0'; value = $Domain }
             ) -Compress)
-        }
-        $patches += @{
-            target = @{ kind = 'HTTPRoute' }
-            patch = (ConvertTo-Json -InputObject @(@{ op = 'replace'; path = '/spec/hostnames/0'; value = $Domain }) -Compress)
         }
     }
     $configuration = @{
