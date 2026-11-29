@@ -98,16 +98,16 @@ và có đường nhận traffic HTTP/HTTPS từ bên ngoài trước bước m�
 
 ## 2. Build và push image
 
-Đăng nhập registry trước. Ví dụ dưới dùng registry/tag minh họa, cần thay bằng
-giá trị của nhóm. Tag phải mới cho mỗi lần thay code; không tái dùng một tag đang
+Registry của nhóm là **`docker.io/luongngocvu`** trên Docker Hub. Đăng nhập trước
+khi push image. Tag phải mới cho mỗi lần thay code; không tái dùng một tag đang
 chạy vì manifest dùng `imagePullPolicy: IfNotPresent`.
 
 ```bash
 docker buildx version
-docker login ghcr.io
+docker login docker.io --username luongngocvu
 
 bash deploy/k8s/scripts/build-images.sh \
-  --registry ghcr.io/my-team/rhds \
+  --registry docker.io/luongngocvu \
   --tag k8s-001 \
   --push
 ```
@@ -127,7 +127,7 @@ kubectl get storageclass
 kubectl get ingressclass
 
 bash deploy/k8s/scripts/render.sh \
-  --registry ghcr.io/my-team/rhds \
+  --registry docker.io/luongngocvu \
   --tag k8s-001 \
   --profile ha \
   --storage-class YOUR_STORAGE_CLASS \
@@ -135,7 +135,9 @@ bash deploy/k8s/scripts/render.sh \
   --ingress-class nginx
 ```
 
-Thay registry, StorageClass và domain bằng giá trị của nhóm. Nếu IngressClass của
+Registry đã điền theo Docker Hub của nhóm; ví dụ image là
+`docker.io/luongngocvu/user-service:k8s-001`. Thay StorageClass và domain bằng giá
+trị thực tế. Nếu IngressClass của
 cụm có tên khác `nginx`, truyền tên đó qua `--ingress-class`. Dùng
 cùng registry/tag đã build ở bước 2. Đổi `--profile dev` để thử với ít tài nguyên.
 Bỏ `--storage-class` nếu muốn dùng

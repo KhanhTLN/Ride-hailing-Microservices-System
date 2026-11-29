@@ -28,7 +28,7 @@ def run(arguments, **options):
 def registry(value):
     value = value.rstrip("/")
     if not value or "://" in value or any(c.isspace() for c in value):
-        raise argparse.ArgumentTypeError("Use an image prefix such as ghcr.io/my-team/rhds, without https://")
+        raise argparse.ArgumentTypeError("Use an image prefix such as docker.io/luongngocvu, without https://")
     return value
 
 

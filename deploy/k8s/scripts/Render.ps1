@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 $k8sRoot = Split-Path $PSScriptRoot -Parent
 $Registry = $Registry.TrimEnd('/')
 if ($Registry -match '^https?://' -or $Registry -match '\s') {
-    throw 'Registry must be an image prefix such as ghcr.io/my-team/rhds, without https://.'
+    throw 'Registry must be an image prefix such as docker.io/luongngocvu, without https://.'
 }
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $outputDirectory = Join-Path $k8sRoot ".rendered/$Profile"
