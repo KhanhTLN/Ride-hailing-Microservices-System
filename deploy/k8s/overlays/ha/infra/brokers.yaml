@@ -1,0 +1,33 @@
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: kafka-brokers
+  labels:
+    strimzi.io/cluster: rhds-kafka
+spec:
+  replicas: 3
+  roles:
+  - broker
+  storage:
+    type: persistent-claim
+    size: 10Gi
+    deleteClaim: false
+  resources:
+    requests:
+      cpu: 250m
+      memory: 768Mi
+    limits:
+      memory: 1536Mi
+  jvmOptions:
+    -Xms: 256m
+    -Xmx: 512m
+  template:
+    pod:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                strimzi.io/cluster: rhds-kafka
+                strimzi.io/pool-name: kafka-brokers

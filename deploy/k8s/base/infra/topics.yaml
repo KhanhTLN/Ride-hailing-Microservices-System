@@ -1,0 +1,125 @@
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: ds03.trip.events.v1
+  labels:
+    strimzi.io/cluster: rhds-kafka
+spec:
+  topicName: ds03.trip.events.v1
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: ds03.matching.events.v1
+  labels:
+    strimzi.io/cluster: rhds-kafka
+spec:
+  topicName: ds03.matching.events.v1
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: ds03.payment.commands.v1
+  labels:
+    strimzi.io/cluster: rhds-kafka
+spec:
+  topicName: ds03.payment.commands.v1
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: ds03.payment.events.v1
+  labels:
+    strimzi.io/cluster: rhds-kafka
+spec:
+  topicName: ds03.payment.events.v1
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: ds03.trip.events.v1.dlq.matching-v1
+  labels:
+    strimzi.io/cluster: rhds-kafka
+spec:
+  topicName: ds03.trip.events.v1.dlq.matching-v1
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: ds03.trip.events.v1.dlq.notification-v1
+  labels:
+    strimzi.io/cluster: rhds-kafka
+spec:
+  topicName: ds03.trip.events.v1.dlq.notification-v1
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: ds03.matching.events.v1.dlq.trip-matching-v1
+  labels:
+    strimzi.io/cluster: rhds-kafka
+spec:
+  topicName: ds03.matching.events.v1.dlq.trip-matching-v1
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: ds03.payment.commands.v1.dlq.payment-v1
+  labels:
+    strimzi.io/cluster: rhds-kafka
+spec:
+  topicName: ds03.payment.commands.v1.dlq.payment-v1
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: ds03.payment.events.v1.dlq.trip-payment-v1
+  labels:
+    strimzi.io/cluster: rhds-kafka
+spec:
+  topicName: ds03.payment.events.v1.dlq.trip-payment-v1
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
