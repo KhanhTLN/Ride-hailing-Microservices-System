@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory = $true)][string]$Registry,
+    [string]$Registry = 'docker.io/luongngocvu',
     [string]$Tag = 'k8s-001',
     [string]$Platform = 'linux/amd64',
     [switch]$Push

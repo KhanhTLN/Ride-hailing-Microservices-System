@@ -109,10 +109,10 @@ def validate_directory(directory, validators):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--download-schemas", action="store_true")
-    parser.add_argument("--profile", choices=("dev", "ha", "all"), default="all")
+    parser.add_argument("--profile", choices=("dev", "lab", "ha", "all"), default="all")
     options = parser.parse_args()
     validators = schemas(options.download_schemas)
-    for profile in (("dev", "ha") if options.profile == "all" else (options.profile,)):
+    for profile in (("dev", "lab", "ha") if options.profile == "all" else (options.profile,)):
         validate_directory(ROOT / ".rendered" / profile, validators)
 
 

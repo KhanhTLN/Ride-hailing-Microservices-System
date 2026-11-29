@@ -1,6 +1,6 @@
 param(
-    [Parameter(Mandatory = $true)][string]$Registry,
-    [ValidateSet('dev', 'ha')][string]$Profile = 'dev',
+    [string]$Registry = 'docker.io/luongngocvu',
+    [ValidateSet('dev', 'lab', 'ha')][string]$Profile = 'dev',
     [string]$Tag = 'k8s-001',
     [string]$StorageClass = '',
     [string]$Namespace = 'rhds',

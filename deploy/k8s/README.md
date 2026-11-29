@@ -48,15 +48,27 @@ khi cài operator; CloudNativePG 1.30 hỗ trợ Kubernetes 1.34–1.36.
 PostgreSQL ở profile `ha` chờ xác nhận từ ít nhất 1 synchronous standby.
 Nếu không còn standby đáp ứng, ghi sẽ chờ để ưu tiên độ bền dữ liệu.
 
-`ha` cần ít nhất 3 worker có thể schedule workload và đủ tài nguyên. Chỉ riêng
+`ha` cần ít nhất 3 worker có thể schedule workload và đủ tài nguyên. Một control
+plane còn taint `NoSchedule` không được tính là worker khả dụng. Chỉ riêng
 15 PostgreSQL Pod và 6 Kafka Pod đã request khoảng 8 GiB RAM; cộng ứng dụng,
 operator, hệ thống và khoảng trống cho rollout thường cần nhiều hơn đáng kể.
 Đây là cấu hình bắt đầu để đo tải, không phải cam kết capacity.
+
+Nếu cụm có **1 controller + 2 worker**, dùng `--profile lab`. Profile này kế thừa
+`ha`, giữ 3 PostgreSQL instance/cụm, 3 Kafka controller, 3 broker, RF=3 và min ISR=2,
+nhưng đổi anti-affinity thành `preferred` để nhiều replica có thể cùng worker.
+Nó không mở taint của control plane và không bảo đảm HA khi mất một worker.
+Vẫn cần đủ CPU/RAM và storage cho tất cả Pod. Muốn cách ly replica theo node
+như profile `ha`, thêm worker thứ ba.
 
 Chọn profile trước khi tạo cụm dữ liệu. Hai profile phục vụ khởi tạo mới;
 không apply `ha` đè lên Kafka `dev` đang có dữ liệu để coi đó là một quy trình
 nâng cấp. Chuyển node roles và tăng topic replication factor cần kế hoạch
 migration/reassignment riêng theo phiên bản Strimzi đang chạy.
+
+`lab` chỉ nới scheduling so với `ha`, giữ nguyên tên resource, vai trò, số replica
+và PVC. Nó phù hợp xử lý trường hợp `ha` đang Pending trên cụm chỉ có 2 worker;
+không cần chuyển cụm Kafka đó sang `dev` hoặc xóa dữ liệu.
 
 Matching dùng session advisory lock độc quyền trên DB nên chưa bật HPA hoặc
 nhiều replica. Trip cũng có worker giữ session advisory lock: giữ kết nối trực
@@ -118,6 +130,9 @@ buildx builder hỗ trợ multi-platform và truyền `--platform linux/amd64,li
 cùng `--push`. Bỏ `--push` để chỉ build/load vào Docker của máy build; các worker
 khác chưa truy cập được image đó cho tới khi bạn push lên registry.
 
+Registry mặc định của cả script Bash/Python và PowerShell là
+`docker.io/luongngocvu`; vẫn có thể ghi đè bằng `--registry`/`-Registry`.
+
 ## 3. Render theo thông số cụm với Ingress NGINX
 
 Lấy tên StorageClass và IngressClass thực tế trước:
@@ -140,6 +155,8 @@ Registry đã điền theo Docker Hub của nhóm; ví dụ image là
 trị thực tế. Nếu IngressClass của
 cụm có tên khác `nginx`, truyền tên đó qua `--ingress-class`. Dùng
 cùng registry/tag đã build ở bước 2. Đổi `--profile dev` để thử với ít tài nguyên.
+Với 1 controller bị taint và 2 worker, dùng `--profile lab`; file được sinh trong
+`deploy/k8s/.rendered/lab/`.
 Bỏ `--storage-class` nếu muốn dùng
 StorageClass mặc định của cụm. StorageClass phải được chọn trước khi tạo PVC;
 không sửa storageClass của PVC đã có bằng cách apply lại.
@@ -212,7 +229,7 @@ kubectl -n rhds rollout status deployment/frontend --timeout=300s
 ```
 
 Chỉ chuyển sang bước sau khi lệnh trước thành công. Nếu dùng `dev`, đổi đường
-dẫn `.rendered/ha` thành `.rendered/dev`.
+dẫn `.rendered/ha` thành `.rendered/dev`; nếu dùng `lab`, đổi thành `.rendered/lab`.
 
 CloudNativePG tự tạo password riêng và Secret `<service>-pg-app` cho mỗi DB;
 ứng dụng kết nối `<service>-pg-rw` với TLS `verify-full` và CA của cụm đó.
@@ -257,6 +274,88 @@ Kiểm tra: đăng ký/đăng nhập → tạo driver và xe → admin duyệt �
 chuyến/GPS → passenger đặt → driver nhận/đến/bắt đầu/hoàn thành. Kiểm tra thêm
 driver online muộn trong thời hạn tìm 10 phút, hủy và đặt lại cùng hành trình,
 restart Matching/Trip, và theo dõi outbox/inbox cùng consumer lag.
+
+## Khắc phục lỗi bootstrap trên cụm 1 controller + 2 worker
+
+Ba lỗi có thể xuất hiện đồng thời:
+
+| Triệu chứng | Nguyên nhân | Hướng xử lý |
+|---|---|---|
+| Initdb `ImagePullBackOff`, báo PostgreSQL `17.12: not found` | Tag thiếu flavor/OS | Bản sửa dùng `ghcr.io/cloudnative-pg/postgresql:17.12-standard-trixie` cho cả 5 cụm |
+| Token refresher pull `ghcr.io/my-team/rhds/service-auth` | Đã apply file render mẫu/cũ | Render lại với `docker.io/luongngocvu`, rồi apply lại infra |
+| Kafka `Pending`, báo taint và anti-affinity | HA cần 3 worker, thực tế chỉ có 2 worker khả dụng | Dùng `lab` hoặc bổ sung worker thứ ba |
+
+Đồng bộ bản code đã sửa sang máy triển khai trước. File `.rendered/` bị ignore
+trong Git nên không tự đổi theo source; phải render lại. Không xóa PVC hoặc
+đổi sang profile `dev` để chữa các lỗi này.
+
+Trên máy build có Docker/Buildx, xác nhận image của nhóm có thể truy cập:
+
+```bash
+docker buildx imagetools inspect docker.io/luongngocvu/service-auth:k8s-001
+```
+
+Nếu image chưa được push, build/push từ thư mục gốc repo trên máy build:
+
+```bash
+docker login docker.io --username luongngocvu
+docker buildx build --platform linux/amd64 \
+  --tag docker.io/luongngocvu/service-auth:k8s-001 \
+  --file deploy/local-auth/Dockerfile --push deploy/local-auth
+```
+
+Nếu repository private, bảo đảm đã có imagePullSecret trong `rhds` và truyền
+`--image-pull-secret <tên-secret>` khi render.
+
+Trên controller, giữ nguyên StorageClass đã dùng cho PVC hiện có:
+
+```bash
+STORAGE_CLASS="$(kubectl -n rhds get pvc driver-pg-1 -o jsonpath='{.spec.storageClassName}')"
+bash deploy/k8s/scripts/render.sh \
+  --registry docker.io/luongngocvu --tag k8s-001 --profile lab \
+  --storage-class "$STORAGE_CLASS" --domain YOUR_DOMAIN --ingress-class nginx
+
+kubectl apply -f deploy/k8s/.rendered/lab/infra.yaml
+kubectl -n rhds get clusters.postgresql.cnpg.io \
+  -o custom-columns=NAME:.metadata.name,IMAGE:.spec.imageName,INSTANCES:.spec.instances
+kubectl -n rhds get deployment service-token-refresher \
+  -o jsonpath='{.spec.template.spec.containers[0].image}'
+```
+
+Thay `YOUR_DOMAIN` và tag bằng giá trị thực tế đã dùng. Profile `lab` giữ nguyên
+Kafka node pools và số replica đang chạy; chỉ giảm ràng buộc phân bố theo node.
+
+Job initdb đã tạo có thể vẫn tham chiếu image sai vì Pod template của Job là
+immutable. Sau khi Cluster đã nhận image mới, chỉ tạo lại những Job còn mang
+đúng tag sai sau đây; giữ nguyên PVC:
+
+```bash
+for service in user driver pricing trip matching; do
+  job="$service-pg-1-initdb"
+  if ! image="$(kubectl -n rhds get job "$job" --ignore-not-found \
+    -o jsonpath='{.spec.template.spec.containers[0].image}')"; then
+    break
+  fi
+  if [ "$image" = 'ghcr.io/cloudnative-pg/postgresql:17.12' ]; then
+    kubectl -n rhds delete job "$job" || break
+  fi
+done
+```
+
+CloudNativePG sẽ reconcile lại bootstrap. Theo dõi đến khi infra sẵn sàng rồi
+mới chạy migration và ứng dụng:
+
+```bash
+kubectl -n rhds get pods -o wide
+kubectl -n rhds get events --sort-by=.lastTimestamp
+kubectl -n rhds wait --for=condition=Ready clusters.postgresql.cnpg.io --all --timeout=900s
+kubectl -n rhds wait --for=condition=Ready kafka/rhds-kafka --timeout=900s
+kubectl -n rhds rollout status deployment/service-token-refresher --timeout=300s
+```
+
+Sau đó tiếp tục bước 4 với đường dẫn `.rendered/lab/migrations.yaml` và
+`.rendered/lab/apps.yaml`. Nếu có Pod Pending mới, đọc event mới nhất để phân
+biệt thiếu tài nguyên, volume topology hay ràng buộc scheduling còn lại.
 
 ## Giới hạn cần biết
 
