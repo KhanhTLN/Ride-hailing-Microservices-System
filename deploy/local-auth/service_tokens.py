@@ -1,7 +1,7 @@
 """Local Compose fixture for Driver's RS256 service authentication.
 
-This is not an Identity Service. Private signing material stays in its own
-volume; each backend receives only its public configuration or its own token.
+The issuer key stays on its own volume. Trip and Matching each get a separate
+RSA key for signing Driver reservation mutations.
 """
 import base64
 import json
@@ -18,6 +18,9 @@ KEY = Path(os.getenv("SERVICE_SIGNING_KEY_FILE", "/keys/private.pem"))
 AUTH = Path("/auth")
 ISSUER = os.getenv("SERVICE_TOKEN_ISSUER", "rhds-local-compose")
 CALLERS = {"matching": "driver:match", "trip": "driver:trip"}
+MUTATION_KEY_FILE = "idempotency-private.pem"
+DRIVER_AUTH_FILES = ("driver.grpc.token-public-key", "driver.grpc.token-issuer",
+                     *(f"driver.grpc.{caller}-idempotency-public-key" for caller in CALLERS))
 
 
 def openssl(*args, data=None):
@@ -38,19 +41,33 @@ def write_atomic(path, value):
     os.replace(temporary, path)
 
 
+def ensure_key(path):
+    if not path.exists():
+        temporary = path.with_suffix(".tmp")
+        openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(temporary))
+        temporary.chmod(0o600)
+        os.replace(temporary, path)
+
+
+def publish_public_key(path, property_name):
+    public_key = openssl("pkey", "-in", str(path), "-pubout", "-outform", "DER")
+    write_atomic(AUTH / "driver" / property_name, base64.b64encode(public_key).decode("ascii"))
+
+
 def initialize():
     KEY.parent.mkdir(parents=True, exist_ok=True)
     # A Kubernetes PVC may be owned by root with fsGroup granting write access.
     if KEY.parent.stat().st_uid == os.geteuid():
         KEY.parent.chmod(0o700)
-    if not KEY.exists():
-        temporary = KEY.with_suffix(".tmp")
-        openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(temporary))
-        temporary.chmod(0o600)
-        os.replace(temporary, KEY)
-    public_key = openssl("pkey", "-in", str(KEY), "-pubout", "-outform", "DER")
-    write_atomic(AUTH / "driver/driver.grpc.token-public-key", base64.b64encode(public_key).decode("ascii"))
+    ensure_key(KEY)
+    publish_public_key(KEY, "driver.grpc.token-public-key")
     write_atomic(AUTH / "driver/driver.grpc.token-issuer", ISSUER)
+    for caller in CALLERS:
+        path = KEY.parent / f"{caller}-idempotency.pem"
+        ensure_key(path)
+        publish_public_key(path, f"driver.grpc.{caller}-idempotency-public-key")
+        # This directory is mounted only into its corresponding caller.
+        write_atomic(AUTH / caller / MUTATION_KEY_FILE, path.read_text(encoding="ascii"))
 
 
 def refresh():
@@ -71,7 +88,9 @@ def check():
         claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
         if claims["exp"] <= time.time() + 30:
             raise RuntimeError("Local service tokens need refreshing")
-    for property_name in ("driver.grpc.token-public-key", "driver.grpc.token-issuer"):
+        if not (AUTH / caller / MUTATION_KEY_FILE).read_text().strip():
+            raise RuntimeError("Missing Driver mutation signing key")
+    for property_name in DRIVER_AUTH_FILES:
         if not (AUTH / "driver" / property_name).read_text().strip():
             raise RuntimeError("Missing Driver authentication configuration")
 

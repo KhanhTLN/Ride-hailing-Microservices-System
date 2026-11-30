@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 import os
+import subprocess
 import sys
 import time
 
@@ -8,6 +9,7 @@ import grpc
 import httpx
 
 from .config import ROOT
+from .mutation_signature import sign
 
 # Generated imports keep the ds03 package layout declared by the contract.
 sys.path.insert(0, str(ROOT / "generated"))
@@ -28,6 +30,7 @@ class DriverClient:
         self.token = ""
         self.expires_at = 0
         self.token_file = os.getenv("MATCHING_DRIVER_TOKEN_FILE", "")
+        self.signing_key_file = os.getenv("MATCHING_DRIVER_IDEMPOTENCY_KEY_FILE", "")
         if settings.driver_tls:
             roots = Path(settings.driver_ca_file).read_bytes() if settings.driver_ca_file else None
             self.channel = grpc.secure_channel(settings.driver_grpc_target,
@@ -89,9 +92,10 @@ class DriverClient:
         return [x.driver_id for x in sorted(reply.drivers, key=lambda x: (x.distance_m, x.driver_id))][:20]
 
     def reserve(self, driver_id, trip_id, key, correlation):
+        hold_seconds = 30
         reply = self.call(self.stub.ReserveDriver, pb.ReserveDriverRequest(
-            driver_id=driver_id, trip_id=trip_id, hold_seconds=30,
-            mutation=common.MutationContext(idempotency_key=key)), correlation, 3)
+            driver_id=driver_id, trip_id=trip_id, hold_seconds=hold_seconds,
+            mutation=self.mutation("ReserveDriver", key, driver_id, trip_id, str(hold_seconds))), correlation, 3)
         return self.reservation(reply)
 
     def get(self, reservation_id, correlation):
@@ -99,10 +103,19 @@ class DriverClient:
             pb.GetReservationRequest(reservation_id=reservation_id), correlation, 2))
 
     def release(self, reservation_id, trip_id, key, correlation):
+        reason = "MATCHING_CANCELLED"
         return self.reservation(self.call(self.stub.ReleaseReservation,
             pb.ReleaseReservationRequest(reservation_id=reservation_id, trip_id=trip_id,
-                reason="MATCHING_CANCELLED", mutation=common.MutationContext(idempotency_key=key)),
+                reason=reason, mutation=self.mutation("ReleaseReservation", key, reservation_id, trip_id, reason)),
             correlation, 3))
+
+    def mutation(self, operation, key, *fields):
+        if self.signing_key_file:
+            try:
+                key = sign(self.signing_key_file, operation, key, *fields)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise DriverError("DRIVER_MUTATION_SIGNING_UNAVAILABLE") from exc
+        return common.MutationContext(idempotency_key=key)
 
     @staticmethod
     def reservation(reply):

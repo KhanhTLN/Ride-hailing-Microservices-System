@@ -36,6 +36,7 @@ x-matching: &matching
     DEMO_MODE: "true"
     DRIVER_TLS: "false"
     MATCHING_DRIVER_TOKEN_FILE: /run/service-token/token
+    MATCHING_DRIVER_IDEMPOTENCY_KEY_FILE: /run/service-token/idempotency-private.pem
     HEALTH_HOST: 0.0.0.0
     HEALTH_PORT: "8084"
 
@@ -273,6 +274,7 @@ services:
       DRIVER_REDIS_ENABLED: "true"
       DRIVER_REDIS_URL: redis://redis:6379
       SPRING_CONFIG_IMPORT: configtree:/run/driver-auth/
+      DRIVER_GRPC_REQUIRE_SIGNED_IDEMPOTENCY: "true"
     ports:
       - "127.0.0.1:${DRIVER_HTTP_PORT:-8081}:8081"
       - "127.0.0.1:${DRIVER_GRPC_PORT:-9091}:9091"
@@ -401,6 +403,7 @@ services:
       DRIVER_GRPC_PORT: "9091"
       TRIP_DRIVER_TLS: "false"
       TRIP_DRIVER_TOKEN_FILE: /run/service-token/token
+      TRIP_DRIVER_IDEMPOTENCY_KEY_FILE: /run/service-token/idempotency-private.pem
     ports:
       - "127.0.0.1:${TRIP_HTTP_PORT:-8080}:8080"
     volumes:

@@ -1,7 +1,7 @@
 """Course-cluster token refresher. Only this Pod holds the persisted signing key.
 
-Patches three pre-created Secrets using narrowly scoped RBAC. Each backend sees
-only its own token or the public key, never the private key. No third-party deps.
+Patches three pre-created Secrets using narrowly scoped RBAC. Driver receives
+the public keys. Each caller receives its token and its own mutation signing key.
 """
 import base64
 import json
@@ -44,11 +44,12 @@ def main():
             service_tokens.refresh()
             patch_secret("driver-service-auth", {
                 key: (service_tokens.AUTH / "driver" / key).read_text()
-                for key in ("driver.grpc.token-public-key", "driver.grpc.token-issuer")
+                for key in service_tokens.DRIVER_AUTH_FILES
             })
             for caller in service_tokens.CALLERS:
                 patch_secret(f"{caller}-driver-token", {
-                    "token": (service_tokens.AUTH / caller / "token").read_text()
+                    key: (service_tokens.AUTH / caller / key).read_text()
+                    for key in ("token", service_tokens.MUTATION_KEY_FILE)
                 })
             Path("/tmp/tokens-refreshed").touch()
             print("Driver service tokens refreshed", flush=True)

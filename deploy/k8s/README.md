@@ -357,6 +357,133 @@ Sau đó tiếp tục bước 4 với đường dẫn `.rendered/lab/migrations.
 `.rendered/lab/apps.yaml`. Nếu có Pod Pending mới, đọc event mới nhất để phân
 biệt thiếu tài nguyên, volume topology hay ràng buộc scheduling còn lại.
 
+### KafkaNodePool đã preferred nhưng Kafka Pod vẫn Pending
+
+Nếu NodePool đã có `preferredDuringSchedulingIgnoredDuringExecution` và
+`observedGeneration` đã cập nhật, nhưng Events vẫn báo
+`didn't satisfy existing pods anti-affinity rules`, các Pod đang chạy có thể còn
+giữ rule `required` từ cấu hình HA cũ. Scheduler vẫn xét hard anti-affinity của
+Pod đang tồn tại; chỉ đổi NodePool chưa loại bỏ rule trên những Pod cũ.
+
+Kiểm tra affinity thực tế và template mà Strimzi dùng để tạo lại Pod:
+
+```bash
+kubectl -n rhds get pods -l strimzi.io/name=rhds-kafka-kafka \
+  -o jsonpath='{range .items[*]}{.metadata.name}{" => "}{.spec.affinity.podAntiAffinity}{"\n"}{end}'
+
+kubectl -n rhds get strimzipodset \
+  rhds-kafka-kafka-brokers rhds-kafka-kafka-nodes \
+  -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{range .spec.pods[*]}{.metadata.name}{" => "}{.spec.affinity.podAntiAffinity}{"\n"}{end}{end}'
+```
+
+Chỉ thực hiện phục hồi dưới đây khi template của cả hai PodSet đã là
+`preferred`, không còn `required`, và cụm đang bootstrap, chưa phục vụ nghiệp vụ.
+Nếu template vẫn cũ, xem log Strimzi trước; không tự chỉnh spec của StrimziPodSet:
+
+```bash
+kubectl -n strimzi-system logs deployment/strimzi-cluster-operator --tail=150
+```
+
+Tình huống cụ thể có broker `0`, `1` Running, `2` Pending và controller `3`, `4`
+Running, `5` Pending: tạo lại một broker đang giữ hard rule trước:
+
+```bash
+kubectl -n rhds delete pod rhds-kafka-kafka-brokers-0
+kubectl -n rhds get pods -l strimzi.io/pool-name=kafka-brokers -w
+```
+
+StrimziPodSet controller tạo lại Pod cùng tên từ template mới và dùng PVC cũ.
+Kiểm tra lại affinity trên Pod thực tế sau khi scheduler xếp lịch. Pod `2` vốn
+Pending từ trước có thể vẫn mang `required`: nó chiếm node vừa được giải phóng
+và lại chặn broker `0` mới dù template của PodSet đã là `preferred`.
+
+Trong đúng trường hợp broker `0` đã `preferred`, broker `1` và `2` còn `required`,
+và broker `0` bị Events báo `existing pods anti-affinity`, cần tạo lại broker `2`
+để nó cũng nhận template mới. Bước này dành cho bootstrap chưa phục vụ nghiệp vụ,
+giữ nguyên PVC và không tạo lại broker `1` cùng lúc:
+
+```bash
+kubectl -n rhds delete pod rhds-kafka-kafka-brokers-2
+kubectl -n rhds get pods -l strimzi.io/pool-name=kafka-brokers -o wide
+```
+
+Nếu broker `2` đang CrashLoopBackOff, lấy log `--previous` trước khi tạo lại để
+giữ bằng chứng. `Exit Code: 1` cùng lỗi
+`waiting for the controller to acknowledge that we are caught up` xác định bước
+startup bị lỗi là đồng bộ/đăng ký với controller. Nó chưa đủ để kết luận nguyên
+nhân gốc là quorum, mạng, DNS hay TLS.
+
+Nếu broker đã được schedule nhưng vẫn crash hoặc chưa Ready, lấy trạng thái và
+log controller trước khi quyết định restart controller:
+
+```bash
+kubectl -n rhds get pods -l strimzi.io/name=rhds-kafka-kafka -o wide
+kubectl -n rhds logs rhds-kafka-kafka-nodes-3 -c kafka --tail=150
+kubectl -n rhds logs rhds-kafka-kafka-nodes-4 -c kafka --tail=150
+```
+
+Không chờ vô hạn broker Ready khi controller chưa hoạt động đúng. Đồng thời
+không tự xóa thêm Pod đang chạy khi chưa xác nhận trạng thái controller và
+affinity hiện tại. Các bước này là kiểm tra từng trạng thái, không phải chuỗi
+lệnh để xóa liên tiếp mọi broker/controller.
+
+Nếu đã kiểm tra controller và xác nhận controller `5` vẫn bị scheduling chặn
+bởi hard anti-affinity của controller `3`, trong khi template mới đã `preferred`,
+có thể tạo lại riêng controller `3` trong giai đoạn bootstrap:
+
+```bash
+kubectl -n rhds delete pod rhds-kafka-kafka-nodes-3
+kubectl -n rhds get pods -l strimzi.io/pool-name=kafka-nodes -w
+```
+
+Đang chỉ có 2/3 controller hoạt động nên việc tạo lại một controller có thể làm
+Kafka tạm thời mất quorum cho tới khi Pod trở lại. Đây là bước phục hồi bootstrap,
+không phải quy trình bảo trì không gián đoạn cho hệ thống đang phục vụ người dùng.
+Không xóa đồng thời controller `3` và `4`. Chờ cả `3`, `4`, `5` Ready; nếu không
+phục hồi thì kiểm tra Pod/log operator trước mọi thao tác tiếp theo.
+
+Khi các Pod đã Ready, chờ Strimzi hoàn tất reconciliation và tạo topic/user:
+
+```bash
+kubectl -n rhds wait --for=condition=Ready kafka/rhds-kafka --timeout=900s
+kubectl -n rhds wait --for=condition=Ready kafkatopics.kafka.strimzi.io --all --timeout=300s
+kubectl -n rhds wait --for=condition=Ready kafkausers.kafka.strimzi.io --all --timeout=300s
+```
+
+Đối với cụm đã có lưu lượng/dữ liệu quan trọng, cần quy trình bảo trì riêng;
+Strimzi hỗ trợ yêu cầu rolling update bằng annotation trên từng Pod.
+Tham khảo [quy tắc affinity Kubernetes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/)
+và [manual rolling update của Strimzi](https://strimzi.io/docs/operators/1.3.1/deploying#proc-manual-rolling-update-pods-str).
+
+## Cập nhật chữ ký RSA cho reservation gRPC
+
+Build và push bằng cùng một tag mới cho `service-auth`, `driver-service`,
+`matching-service` và `trip-service`. Nếu dùng script build và render cho toàn
+bộ stack, truyền cùng tag mới vào cả hai script. Giữ profile và StorageClass
+đang chạy trên cụm.
+
+Apply `infra.yaml` rồi chờ `deployment/service-token-refresher` rollout xong.
+Refresher dùng PVC hiện có để giữ khóa bền, sinh một cặp RSA riêng cho mỗi caller
+và cập nhật ba Secret hiện có. Driver nhận hai public key. Matching và Trip
+mount private key tương ứng ở `/run/service-token/idempotency-private.pem`.
+
+Khi nâng cấp cụm đang chạy, thay image của Driver trước để nó nhận được cả
+key cũ và key đã ký trong giai đoạn chuyển đổi. Ví dụ với tag `k8s-002`:
+
+```bash
+kubectl -n rhds set image deployment/driver-service \
+  driver=docker.io/luongngocvu/driver-service:k8s-002
+kubectl -n rhds rollout status deployment/driver-service --timeout=600s
+```
+
+Sau đó apply `apps.yaml` vừa render để cập nhật Matching, Trip và bật
+`DRIVER_GRPC_REQUIRE_SIGNED_IDEMPOTENCY` trên Driver. Nếu cụm đang có lưu lượng,
+thực hiện bước này trong thời gian bảo trì vì các Pod cũ có thể còn gửi UUID
+thuần trong lúc rollout. Với cụm mới, triển khai theo thứ tự ở bước 4.
+
+Các operation đang dở tiếp tục ký cùng UUID đã lưu. Driver vẫn dùng UUID đó
+để tìm kết quả trong `driver_idempotency`, vì vậy không cần sửa DB hoặc xóa PVC.
+
 ## Giới hạn cần biết
 
 - Token refresher là cơ chế dành cho cụm đồ án, tái sử dụng RS256 contract đang
