@@ -1,0 +1,81 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rhds
+resources:
+- ../../../base/infra
+- brokers.yaml
+patches:
+- target:
+    group: postgresql.cnpg.io
+    version: v1
+    kind: Cluster
+  patch: |
+    - op: replace
+      path: /spec/instances
+      value: 3
+    - op: replace
+      path: /spec/affinity/podAntiAffinityType
+      value: required
+    - op: add
+      path: /spec/postgresql/synchronous
+      value:
+        method: any
+        number: 1
+        dataDurability: required
+- target:
+    group: kafka.strimzi.io
+    version: v1
+    kind: Kafka
+    name: rhds-kafka
+  patch: |
+    - op: replace
+      path: /spec/kafka/config/default.replication.factor
+      value: 3
+    - op: replace
+      path: /spec/kafka/config/min.insync.replicas
+      value: 2
+    - op: replace
+      path: /spec/kafka/config/offsets.topic.replication.factor
+      value: 3
+    - op: replace
+      path: /spec/kafka/config/transaction.state.log.replication.factor
+      value: 3
+    - op: replace
+      path: /spec/kafka/config/transaction.state.log.min.isr
+      value: 2
+- target:
+    group: kafka.strimzi.io
+    version: v1
+    kind: KafkaNodePool
+    name: kafka-nodes
+  patch: |
+    - op: replace
+      path: /spec/replicas
+      value: 3
+    - op: replace
+      path: /spec/roles
+      value:
+      - controller
+    - op: add
+      path: /spec/template
+      value:
+        pod:
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+              - topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    strimzi.io/cluster: rhds-kafka
+                    strimzi.io/pool-name: kafka-nodes
+- target:
+    group: kafka.strimzi.io
+    version: v1
+    kind: KafkaTopic
+  patch: |
+    - op: replace
+      path: /spec/replicas
+      value: 3
+    - op: replace
+      path: /spec/config/min.insync.replicas
+      value: 2

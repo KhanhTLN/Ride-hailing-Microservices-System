@@ -1,6 +1,5 @@
 package com.threecats.userservice.security;
 
-import com.threecats.common.exception.resource.ResourceNotFoundException;
 import com.threecats.userservice.user.entity.User;
 import com.threecats.userservice.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -19,26 +18,32 @@ public class CustomUserDetailsService implements UserDetailsService {
 
     private final UserRepository userRepository;
 
-    public UserDetails loadUserByID(String ID) throws UsernameNotFoundException {
-        User user = userRepository.findById(UUID.fromString(ID))
-                .orElseThrow(() -> new UsernameNotFoundException("User not found"));
+    public UserDetails loadUserByID(String id) throws UsernameNotFoundException {
+        User user = userRepository.findById(UUID.fromString(id))
+                .orElseThrow(() -> new UsernameNotFoundException("User not found with id: " + id));
 
+        if (user.getStatus()!=com.threecats.userservice.enums.AccountStatus.ACTIVE) throw new UsernameNotFoundException("User account is inactive");
+        String roleName = user.getRole() != null ? user.getRole().name() : "PASSENGER";
         return new org.springframework.security.core.userdetails.User(
-                user.getUsername(),
+                user.getId().toString(),
                 user.getPassword(),
-                Collections.singletonList(new SimpleGrantedAuthority(user.getRole().name()))
+                Collections.singletonList(new SimpleGrantedAuthority("ROLE_" + roleName))
         );
     }
 
     @Override
-    public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
-        User user = userRepository.findByUsername(username)
-                .orElseThrow(() -> new UsernameNotFoundException("User not found"));
+    public UserDetails loadUserByUsername(String identifier) throws UsernameNotFoundException {
+        String normalized=identifier.contains("@") ? identifier.trim().toLowerCase(java.util.Locale.ROOT) : identifier.trim();
+        User user = userRepository.findByEmailIgnoreCase(normalized)
+                .or(() -> userRepository.findByUsername(normalized))
+                .orElseThrow(() -> new UsernameNotFoundException("User not found with identifier: " + identifier));
 
+        if (user.getStatus()!=com.threecats.userservice.enums.AccountStatus.ACTIVE) throw new UsernameNotFoundException("User account is inactive");
+        String roleName = user.getRole() != null ? user.getRole().name() : "PASSENGER";
         return new org.springframework.security.core.userdetails.User(
-                user.getUsername(),
+                user.getEmail(),
                 user.getPassword(),
-                Collections.singletonList(new SimpleGrantedAuthority(user.getRole().name()))
+                Collections.singletonList(new SimpleGrantedAuthority("ROLE_" + roleName))
         );
     }
 }

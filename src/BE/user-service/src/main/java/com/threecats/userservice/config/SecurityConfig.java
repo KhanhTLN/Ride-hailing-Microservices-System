@@ -52,6 +52,8 @@ public class SecurityConfig {
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
                 .csrf(AbstractHttpConfigurer::disable)
+                .exceptionHandling(e -> e.authenticationEntryPoint((req,res,ex) -> com.threecats.common.security.UserJwtFilter.failure(res,401,"UNAUTHENTICATED"))
+                    .accessDeniedHandler((req,res,ex) -> com.threecats.common.security.UserJwtFilter.failure(res,403,"FORBIDDEN")))
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authenticationProvider(authenticationProvider())
@@ -60,7 +62,8 @@ public class SecurityConfig {
                         .requestMatchers("/error").permitAll()
 
                         // 2. Các API Public không cần Token
-                        .requestMatchers("/api/auth/**").permitAll()
+                        .requestMatchers("/api/v1/auth/**", "/api/auth/**").permitAll()
+                        .requestMatchers("/internal/identity/health/**").permitAll()
 
                         // Ví dụ: Nếu API getAllUser() ở đường dẫn /users thì permitAll ở đây:
 //                         .requestMatchers(HttpMethod.GET, "/api/user/**").permitAll()
