@@ -14,9 +14,9 @@ import threading
 import time
 from uuid import uuid4
 
-KEY = Path("/keys/private.pem")
+KEY = Path(os.getenv("SERVICE_SIGNING_KEY_FILE", "/keys/private.pem"))
 AUTH = Path("/auth")
-ISSUER = "rhds-local-compose"
+ISSUER = os.getenv("SERVICE_TOKEN_ISSUER", "rhds-local-compose")
 CALLERS = {"matching": "driver:match", "trip": "driver:trip"}
 
 
@@ -40,7 +40,9 @@ def write_atomic(path, value):
 
 def initialize():
     KEY.parent.mkdir(parents=True, exist_ok=True)
-    KEY.parent.chmod(0o700)
+    # A Kubernetes PVC may be owned by root with fsGroup granting write access.
+    if KEY.parent.stat().st_uid == os.geteuid():
+        KEY.parent.chmod(0o700)
     if not KEY.exists():
         temporary = KEY.with_suffix(".tmp")
         openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(temporary))

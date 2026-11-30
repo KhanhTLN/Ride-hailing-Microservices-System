@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rhds
+resources:
+- backends.yaml
+- frontend.yaml
+- network-policies.yaml
+configMapGenerator:
+- name: frontend-nginx
+  files:
+  - default.conf=../../../../src/FE/nginx.k8s.conf
+  - backend-headers.conf=../../../../src/FE/backend-headers.conf
+- name: maps-settings
+  literals:
+  - NOMINATIM_BASE_URL=https://nominatim.openstreetmap.org
+  - PHOTON_BASE_URL=https://photon.komoot.io
+  - OSRM_BASE_URL=https://router.project-osrm.org
+  - NOMINATIM_COUNTRY_CODES=vn
+  - OSRM_MOTORBIKE_USES_DRIVING_MODEL=true
+  - MAPS_AUTH_BASE_URL=/backend/user
+  - MAPS_USER_AGENT=RideHailingMicroservicesCourse/1.0

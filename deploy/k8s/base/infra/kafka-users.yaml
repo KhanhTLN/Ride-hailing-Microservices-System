@@ -1,0 +1,118 @@
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: matching-kafka
+  labels:
+    strimzi.io/cluster: rhds-kafka
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+    - resource:
+        type: topic
+        name: ds03.trip.events.v1
+        patternType: literal
+      operations:
+      - Read
+      - Describe
+      host: '*'
+    - resource:
+        type: topic
+        name: ds03.matching.events.v1
+        patternType: literal
+      operations:
+      - Write
+      - Describe
+      host: '*'
+    - resource:
+        type: topic
+        name: ds03.trip.events.v1.dlq.matching-v1
+        patternType: literal
+      operations:
+      - Write
+      - Describe
+      host: '*'
+    - resource:
+        type: group
+        name: matching-v1
+        patternType: literal
+      operations:
+      - Read
+      host: '*'
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: trip-kafka
+  labels:
+    strimzi.io/cluster: rhds-kafka
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+    - resource:
+        type: topic
+        name: ds03.trip.events.v1
+        patternType: literal
+      operations:
+      - Write
+      - Describe
+      host: '*'
+    - resource:
+        type: topic
+        name: ds03.payment.commands.v1
+        patternType: literal
+      operations:
+      - Write
+      - Describe
+      host: '*'
+    - resource:
+        type: topic
+        name: ds03.matching.events.v1.dlq.trip-matching-v1
+        patternType: literal
+      operations:
+      - Write
+      - Describe
+      host: '*'
+    - resource:
+        type: topic
+        name: ds03.payment.events.v1.dlq.trip-payment-v1
+        patternType: literal
+      operations:
+      - Write
+      - Describe
+      host: '*'
+    - resource:
+        type: topic
+        name: ds03.matching.events.v1
+        patternType: literal
+      operations:
+      - Read
+      - Describe
+      host: '*'
+    - resource:
+        type: topic
+        name: ds03.payment.events.v1
+        patternType: literal
+      operations:
+      - Read
+      - Describe
+      host: '*'
+    - resource:
+        type: group
+        name: trip-matching-v1
+        patternType: literal
+      operations:
+      - Read
+      host: '*'
+    - resource:
+        type: group
+        name: trip-payment-v1
+        patternType: literal
+      operations:
+      - Read
+      host: '*'

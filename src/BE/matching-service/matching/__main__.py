@@ -36,6 +36,11 @@ def main():
     with Runtime(workflow, settings) as runtime:
         @app.get("/internal/matching/health/live")
         def live():
+            # A failed worker stops the runtime but Uvicorn can still serve HTTP.
+            # Let Kubernetes restart that process; transient dependency failures
+            # remain a readiness concern while the retry loops are alive.
+            if runtime.failed or runtime.stop.is_set() or not all(t.is_alive() for t in runtime.threads):
+                return JSONResponse(status_code=503, content={"status": "failed", "service": "matching"})
             return {"status": "ok", "service": "matching"}
 
         @app.get("/internal/matching/health/ready")

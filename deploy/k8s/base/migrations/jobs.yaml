@@ -1,0 +1,331 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: user-schema-v1
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app: user-migration
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      containers:
+      - name: migrate
+        image: postgres:17-alpine
+        command:
+        - /bin/sh
+        - -ec
+        - |-
+          psql -v ON_ERROR_STOP=1 -f /schema/user.sql
+          psql -v ON_ERROR_STOP=1 -f /schema/user-v2.sql
+        env:
+        - name: PGHOST
+          value: user-pg-rw
+        - name: PGDATABASE
+          value: rhds_user
+        - name: PGUSER
+          valueFrom:
+            secretKeyRef:
+              name: user-pg-app
+              key: username
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: user-pg-app
+              key: password
+        - name: PGSSLMODE
+          value: verify-full
+        - name: PGSSLROOTCERT
+          value: /run/postgres/ca.crt
+        - name: PGCONNECT_TIMEOUT
+          value: '5'
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            memory: 128Mi
+        volumeMounts:
+        - name: postgres-ca
+          mountPath: /run/postgres
+          readOnly: true
+        - name: schema
+          mountPath: /schema
+          readOnly: true
+      volumes:
+      - name: postgres-ca
+        secret:
+          secretName: user-pg-ca
+          items:
+          - key: ca.crt
+            path: ca.crt
+      - name: schema
+        configMap:
+          name: database-schemas
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: driver-schema-v1
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app: driver-migration
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      containers:
+      - name: migrate
+        image: postgres:17-alpine
+        command:
+        - /bin/sh
+        - -ec
+        - psql -v ON_ERROR_STOP=1 -f /schema/driver.sql
+        env:
+        - name: PGHOST
+          value: driver-pg-rw
+        - name: PGDATABASE
+          value: rhds_driver
+        - name: PGUSER
+          valueFrom:
+            secretKeyRef:
+              name: driver-pg-app
+              key: username
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: driver-pg-app
+              key: password
+        - name: PGSSLMODE
+          value: verify-full
+        - name: PGSSLROOTCERT
+          value: /run/postgres/ca.crt
+        - name: PGCONNECT_TIMEOUT
+          value: '5'
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            memory: 128Mi
+        volumeMounts:
+        - name: postgres-ca
+          mountPath: /run/postgres
+          readOnly: true
+        - name: schema
+          mountPath: /schema
+          readOnly: true
+      volumes:
+      - name: postgres-ca
+        secret:
+          secretName: driver-pg-ca
+          items:
+          - key: ca.crt
+            path: ca.crt
+      - name: schema
+        configMap:
+          name: database-schemas
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pricing-schema-v1
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app: pricing-migration
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      containers:
+      - name: migrate
+        image: postgres:17-alpine
+        command:
+        - /bin/sh
+        - -ec
+        - psql -v ON_ERROR_STOP=1 -f /schema/pricing.sql
+        env:
+        - name: PGHOST
+          value: pricing-pg-rw
+        - name: PGDATABASE
+          value: rhds_pricing
+        - name: PGUSER
+          valueFrom:
+            secretKeyRef:
+              name: pricing-pg-app
+              key: username
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: pricing-pg-app
+              key: password
+        - name: PGSSLMODE
+          value: verify-full
+        - name: PGSSLROOTCERT
+          value: /run/postgres/ca.crt
+        - name: PGCONNECT_TIMEOUT
+          value: '5'
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            memory: 128Mi
+        volumeMounts:
+        - name: postgres-ca
+          mountPath: /run/postgres
+          readOnly: true
+        - name: schema
+          mountPath: /schema
+          readOnly: true
+      volumes:
+      - name: postgres-ca
+        secret:
+          secretName: pricing-pg-ca
+          items:
+          - key: ca.crt
+            path: ca.crt
+      - name: schema
+        configMap:
+          name: database-schemas
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: trip-schema-v1
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app: trip-migration
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      containers:
+      - name: migrate
+        image: postgres:17-alpine
+        command:
+        - /bin/sh
+        - -ec
+        - |-
+          sed '/^INSERT INTO public.trip/,$d' /schema/trip-base.sql > /tmp/trip-schema.sql
+          psql -v ON_ERROR_STOP=1 -f /tmp/trip-schema.sql
+          psql -v ON_ERROR_STOP=1 -f /schema/trip-v2.sql
+        env:
+        - name: PGHOST
+          value: trip-pg-rw
+        - name: PGDATABASE
+          value: rhds_trip
+        - name: PGUSER
+          valueFrom:
+            secretKeyRef:
+              name: trip-pg-app
+              key: username
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: trip-pg-app
+              key: password
+        - name: PGSSLMODE
+          value: verify-full
+        - name: PGSSLROOTCERT
+          value: /run/postgres/ca.crt
+        - name: PGCONNECT_TIMEOUT
+          value: '5'
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            memory: 128Mi
+        volumeMounts:
+        - name: postgres-ca
+          mountPath: /run/postgres
+          readOnly: true
+        - name: schema
+          mountPath: /schema
+          readOnly: true
+      volumes:
+      - name: postgres-ca
+        secret:
+          secretName: trip-pg-ca
+          items:
+          - key: ca.crt
+            path: ca.crt
+      - name: schema
+        configMap:
+          name: database-schemas
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: matching-schema-v1
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app: matching-migration
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      containers:
+      - name: migrate
+        image: rhds/matching-service:dev
+        command:
+        - python
+        - -m
+        - matching
+        - init-db
+        env:
+        - name: PGHOST
+          value: matching-pg-rw
+        - name: PGDATABASE
+          value: matching_db
+        - name: PGUSER
+          valueFrom:
+            secretKeyRef:
+              name: matching-pg-app
+              key: username
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: matching-pg-app
+              key: password
+        - name: PGSSLMODE
+          value: verify-full
+        - name: PGSSLROOTCERT
+          value: /run/postgres/ca.crt
+        - name: PGCONNECT_TIMEOUT
+          value: '5'
+        - name: DATABASE_URL
+          value: postgresql+psycopg://matching-pg-rw:5432/matching_db?sslmode=verify-full&sslrootcert=/run/postgres/ca.crt
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            memory: 256Mi
+        volumeMounts:
+        - name: postgres-ca
+          mountPath: /run/postgres
+          readOnly: true
+      volumes:
+      - name: postgres-ca
+        secret:
+          secretName: matching-pg-ca
+          items:
+          - key: ca.crt
+            path: ca.crt

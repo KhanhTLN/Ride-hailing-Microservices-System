@@ -305,3 +305,8 @@ cộng và một tuyến Hà Nội thật. Bộ kiểm tra luồng backend ở p
 kiểm tra Trip/Matching/Saga với quote OSRM; giữ nguyên cache để tránh gọi public
 provider lặp lại không cần thiết. Các tài khoản/quote test được giữ làm bằng chứng,
 không ghi token hoặc mật khẩu vào report.
+
+## Kubernetes
+
+Hướng dẫn triển khai bằng Strimzi và CloudNativePG, gồm cấu hình `dev`/`ha`:
+[deploy/k8s/README.md](k8s/README.md).

@@ -1,6 +1,7 @@
 .env
 target/
 /deploy/*-report.json
+/deploy/k8s/.rendered/
 
 .postman/
 /postman/
