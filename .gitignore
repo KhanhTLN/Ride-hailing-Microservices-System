@@ -5,3 +5,7 @@ target/
 
 .postman/
 /postman/
+
+
+/docs/demo-ds03.md
+hs_err_pid*.log
