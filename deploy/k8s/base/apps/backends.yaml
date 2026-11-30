@@ -192,8 +192,11 @@ spec:
         command:
         - sh
         - -ec
-        - until test -s /auth/driver.grpc.token-public-key && test -s /auth/driver.grpc.token-issuer;
-          do sleep 2; done
+        - >-
+          until test -s /auth/driver.grpc.token-public-key
+          && test -s /auth/driver.grpc.token-issuer
+          && test -s /auth/driver.grpc.matching-idempotency-public-key
+          && test -s /auth/driver.grpc.trip-idempotency-public-key; do sleep 2; done
         volumeMounts:
         - name: driver-auth
           mountPath: /auth
@@ -251,6 +254,8 @@ spec:
           value: redis://redis:6379
         - name: SPRING_CONFIG_IMPORT
           value: configtree:/run/driver-auth/
+        - name: DRIVER_GRPC_REQUIRE_SIGNED_IDEMPOTENCY
+          value: 'true'
         resources:
           requests:
             cpu: 200m
@@ -417,7 +422,7 @@ spec:
         command:
         - sh
         - -ec
-        - until test -s /auth/token; do sleep 2; done
+        - until test -s /auth/token && test -s /auth/idempotency-private.pem; do sleep 2; done
         volumeMounts:
         - name: driver-token
           mountPath: /auth
@@ -490,6 +495,8 @@ spec:
           value: 'false'
         - name: TRIP_DRIVER_TOKEN_FILE
           value: /run/service-token/token
+        - name: TRIP_DRIVER_IDEMPOTENCY_KEY_FILE
+          value: /run/service-token/idempotency-private.pem
         resources:
           requests:
             cpu: 200m
@@ -566,7 +573,7 @@ spec:
         command:
         - sh
         - -ec
-        - until test -s /auth/token; do sleep 2; done
+        - until test -s /auth/token && test -s /auth/idempotency-private.pem; do sleep 2; done
         volumeMounts:
         - name: driver-token
           mountPath: /auth
@@ -626,6 +633,8 @@ spec:
           value: 'false'
         - name: MATCHING_DRIVER_TOKEN_FILE
           value: /run/service-token/token
+        - name: MATCHING_DRIVER_IDEMPOTENCY_KEY_FILE
+          value: /run/service-token/idempotency-private.pem
         - name: HEALTH_HOST
           value: 0.0.0.0
         - name: HEALTH_PORT

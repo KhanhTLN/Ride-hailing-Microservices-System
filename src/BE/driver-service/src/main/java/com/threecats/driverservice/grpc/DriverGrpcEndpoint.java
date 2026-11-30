@@ -35,13 +35,16 @@ public class DriverGrpcEndpoint extends DriverServiceGrpc.DriverServiceImplBase 
 
     private final DriverRepository drivers;
     private final DriverReservationService reservations;
+    private final DriverMutationKeys mutationKeys;
     private final NamedParameterJdbcTemplate jdbc;
     private final Optional<RedisDriverSearch> redisSearch;
 
     public DriverGrpcEndpoint(DriverRepository drivers, DriverReservationService reservations,
-                              NamedParameterJdbcTemplate jdbc, Optional<RedisDriverSearch> redisSearch) {
+                              NamedParameterJdbcTemplate jdbc, Optional<RedisDriverSearch> redisSearch,
+                              DriverMutationKeys mutationKeys) {
         this.drivers = drivers;
         this.reservations = reservations;
+        this.mutationKeys = mutationKeys;
         this.jdbc = jdbc;
         this.redisSearch = redisSearch;
     }
@@ -140,20 +143,26 @@ public class DriverGrpcEndpoint extends DriverServiceGrpc.DriverServiceImplBase 
     @Override
     public void reserveDriver(ReserveDriverRequest request, StreamObserver<Reservation> observer) {
         respond("ReserveDriver", observer, () -> toProto(reservations.reserve(DriverGrpcSecurity.CALLER.get(),
-                request.getMutation().getIdempotencyKey(), uuid(request.getDriverId()), uuid(request.getTripId()),
+                mutationKeys.operationId(DriverGrpcSecurity.CALLER.get(), "ReserveDriver",
+                        request.getMutation().getIdempotencyKey(), request.getDriverId(), request.getTripId(),
+                        Integer.toUnsignedString(request.getHoldSeconds())), uuid(request.getDriverId()), uuid(request.getTripId()),
                 request.getHoldSeconds())));
     }
 
     @Override
     public void confirmReservation(ConfirmReservationRequest request, StreamObserver<Reservation> observer) {
         respond("ConfirmReservation", observer, () -> toProto(reservations.confirm(DriverGrpcSecurity.CALLER.get(),
-                request.getMutation().getIdempotencyKey(), uuid(request.getReservationId()), uuid(request.getTripId()))));
+                mutationKeys.operationId(DriverGrpcSecurity.CALLER.get(), "ConfirmReservation",
+                        request.getMutation().getIdempotencyKey(), request.getReservationId(), request.getTripId()),
+                uuid(request.getReservationId()), uuid(request.getTripId()))));
     }
 
     @Override
     public void releaseReservation(ReleaseReservationRequest request, StreamObserver<Reservation> observer) {
         respond("ReleaseReservation", observer, () -> toProto(reservations.release(DriverGrpcSecurity.CALLER.get(),
-                request.getMutation().getIdempotencyKey(), uuid(request.getReservationId()), uuid(request.getTripId()),
+                mutationKeys.operationId(DriverGrpcSecurity.CALLER.get(), "ReleaseReservation",
+                        request.getMutation().getIdempotencyKey(), request.getReservationId(), request.getTripId(), request.getReason()),
+                uuid(request.getReservationId()), uuid(request.getTripId()),
                 request.getReason())));
     }
 

@@ -85,6 +85,27 @@ Không giữ DB transaction/row lock trong lúc chờ RPC. Persist operation/Sag
 ### Idempotency
 
 REST mutation có Idempotency-Key theo OpenAPI; gRPC mutation dùng MutationContext.idempotency_key.
+Các RPC `ReserveDriver`, `ConfirmReservation` và `ReleaseReservation` hỗ trợ
+`rsa-v1.<operation_id>.<signature>` trong cùng trường protobuf. `operation_id`
+là UUID canonical đã lưu trước lần gọi đầu. Matching và Trip ký bằng khóa riêng
+của từng service, độc lập với JWT xác thực gRPC. Driver xác thực caller bằng JWT,
+kiểm tra chữ ký rồi dùng `operation_id` làm khóa tra cứu như trước.
+
+Chữ ký wire dùng Base64URL không padding, thuật toán RSA-PSS với SHA-256,
+MGF1/SHA-256 và salt 32 byte. Dữ liệu ký là các dòng UTF-8, nối bằng LF, không có
+LF kết thúc. Bốn dòng đầu là `rhds:driver-idempotency:rsa-v1`, caller, tên RPC,
+`operation_id`. Mỗi dòng tiếp theo là Base64URL không padding của giá trị UTF-8:
+
+| RPC | Thứ tự trường được ký |
+|---|---|
+| `ReserveDriver` | `driver_id`, `trip_id`, `hold_seconds` ở dạng thập phân |
+| `ConfirmReservation` | `reservation_id`, `trip_id` |
+| `ReleaseReservation` | `reservation_id`, `trip_id`, `reason` |
+
+RSA-PSS có thể tạo chữ ký khác cho mỗi lần retry. Driver dùng mã thao tác ổn định
+kết hợp với caller, tên RPC và hash payload để trả lại kết quả cũ. Khi bật
+`DRIVER_GRPC_REQUIRE_SIGNED_IDEMPOTENCY`, ba RPC yêu cầu chữ ký hợp lệ trước khi
+thực hiện mutation. API REST tiếp tục dùng key hiện tại.
 Namespace key = caller + operation + key. Public register dùng email chuẩn hóa làm namespace caller; không replay kết quả cho body khác. Hash nội dung nghiệp vụ canonical, không gồm JWT/correlation headers.
 Cùng key/cùng body trả resource hoặc operation ban đầu; key/body khác trả IDEMPOTENCY_CONFLICT.
 Persist kết quả ít nhất 7 ngày; client không tự động retry cùng operation sau cửa sổ này. UUID key khuyến nghị.
