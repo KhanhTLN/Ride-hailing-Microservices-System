@@ -1,62 +1,79 @@
-# DS03 — API contracts v1.0.0
+# Giao kèo tích hợp DS03 v1.0.0
 
-Bộ hợp đồng giao tiếp đề xuất cho dự án đặt xe của nhóm, ngày 02/10/2026.
-Đây là baseline để nhóm thống nhất và triển khai; không phải backend đã chạy.
+Thư mục này chứa giao kèo thiết kế cho hệ thống đặt xe DS03. Nó mô tả REST,
+gRPC, sự kiện Kafka và các kịch bản nghiệm thu. Để chạy ứng dụng hiện tại,
+xem [Docker Compose](../deploy/README.md) hoặc [Kubernetes](../deploy/k8s/README.md).
 
-## Mở file nào trước?
+## Tra cứu nhanh
 
-1. `docs/CONTRACT.md`: quy tắc nghiệp vụ và phân quyền bắt buộc.
-2. `docs/REST_ENDPOINTS.md`: danh sách REST API và service sở hữu.
-3. `rest/openapi.yaml`: OpenAPI 3.1 tổng hợp, mở bằng Swagger Editor hoặc import Postman.
-4. `rest/<service>.openapi.yaml`: hợp đồng REST riêng từng service.
-5. `proto/ds03/`: file gRPC dùng chung để sinh code Python và Java.
-6. `docs/KAFKA_EVENTS.md`: danh sách producer, consumer, topic.
-7. `kafka/<service>.asyncapi.yaml`: AsyncAPI 3.0 theo từng service.
-8. `kafka/schemas/`: JSON Schema draft-07 độc lập cho từng Kafka message.
-9. `examples/`: payload ví dụ về cấu trúc, không phải dữ liệu seed hay chuỗi giao dịch hoàn chỉnh.
-10. `docs/ACCEPTANCE_TESTS.md`: các kịch bản nhóm cần thực hiện.
-11. `VALIDATION.md`: kết quả kiểm tra bộ contract.
+| Nội dung | File hoặc thư mục |
+| --- | --- |
+| Quy tắc nghiệp vụ, phân quyền và trạng thái | [CONTRACT.md](docs/CONTRACT.md) |
+| Danh sách REST và dịch vụ sở hữu | [REST_ENDPOINTS.md](docs/REST_ENDPOINTS.md) |
+| OpenAPI 3.1 tổng hợp và từng dịch vụ | [openapi.yaml](rest/openapi.yaml), [rest/](rest/) |
+| Kiểu dữ liệu và lời gọi gRPC | [proto/ds03/](proto/ds03/) |
+| Topic, producer, consumer, envelope và DLQ | [KAFKA_EVENTS.md](docs/KAFKA_EVENTS.md) |
+| AsyncAPI 3.0 và JSON Schema từng sự kiện | [kafka/](kafka/), [kafka/schemas/](kafka/schemas/) |
+| Dữ liệu mẫu để đọc cấu trúc payload | [examples/](examples/) |
+| Kịch bản nghiệm thu và kết quả kiểm tra cấu trúc | [ACCEPTANCE_TESTS.md](docs/ACCEPTANCE_TESTS.md), [VALIDATION.md](VALIDATION.md) |
 
-## Phạm vi v1
+## Đối chiếu với ứng dụng hiện tại
 
-- Bảy service: Identity, Driver/Vehicle/Location, Trip, Matching, Pricing, Payment mô phỏng, Notification.
-- REST cho app; gRPC cho lời gọi nội bộ; Kafka cho xử lý nền.
-- Notification v1 là hộp thông báo lưu bền + REST polling mỗi 2 giây; WebSocket/push chưa thuộc v1.
-- Vị trí do app mô phỏng. Tính giá cố định theo quote; không tích hợp bản đồ hay cổng thanh toán thật.
-- Database/schema riêng cho mỗi service. Không chia sẻ bảng nghiệp vụ giữa service.
-- Gateway tùy chọn. Matching không có business REST/gRPC endpoint: nhận Kafka và gọi Driver gRPC.
-- Bộ SQL Driver đã tạo trước đó KHÔNG được import tự động bởi bộ contract này.
+| Nội dung | Phạm vi triển khai |
+| --- | --- |
+| Identity | User Service đảm nhiệm tài khoản và JWT người dùng. Compose và Kubernetes cấp token nội bộ cho Driver bằng workload riêng. |
+| Driver, Trip, Matching và Pricing | Là các backend đang chạy. Matching nhận Kafka, gọi Driver gRPC và cung cấp HTTP health. |
+| Giá và địa chỉ | Pricing kiểm tra báo giá theo lộ trình OSRM. Gợi ý địa chỉ và bản đồ được bổ sung ở ứng dụng. |
+| Payment và Notification | Có giao kèo và topic dùng cho tích hợp. Stack hiện tại chưa có hai dịch vụ riêng. |
+| Dữ liệu | Mỗi backend có database riêng. Các ví dụ trong thư mục này mô tả payload, có thể cần thay UUID và thời hạn khi thử. |
 
-## Sinh Python gRPC code
+Các cổng trong OpenAPI là cổng minh họa của giao kèo. Dùng bảng cổng của
+[môi trường local](../deploy/README.md#cổng-và-cơ-sở-dữ-liệu) để gọi backend.
+Cách gọi từ trình duyệt thông qua Nginx được ghi trong
+[README frontend](../src/FE/README.md).
 
-Chạy từ thư mục gốc bộ contract, trong môi trường Python đã cài grpcio-tools:
+## Kiểm tra giao kèo
 
-```bash
-mkdir -p generated/python
-python -m grpc_tools.protoc -I proto --python_out=generated/python --grpc_python_out=generated/python proto/ds03/common/v1/common.proto proto/ds03/driver/v1/driver.proto proto/ds03/pricing/v1/pricing.proto proto/ds03/identity/v1/identity.proto
-```
+Chạy từ thư mục `ds03-api-contracts-v1` với Python đã được cài.
 
-Đặt `generated/python` vào PYTHONPATH hoặc đóng gói thành package nội bộ. Không sửa file sinh tự động.
-Java dùng cùng thư mục proto làm import root và plugin `protoc-gen-grpc-java`; package Java được khai báo trong từng file.
-Server implement các stub sinh ra; client dùng channel TLS và JWT metadata theo tài liệu.
-
-## Chạy kiểm tra contract
-
-```bash
+```sh
 python -m pip install -r requirements-validation.txt
 python scripts/validate.py
 ```
 
-Kiểm tra AsyncAPI bằng AsyncAPI CLI riêng nếu có: `asyncapi validate kafka/trip.asyncapi.yaml` và tương tự các service khác.
-Các cổng localhost chỉ là ví dụ; cấu hình endpoint qua biến môi trường khi tích hợp.
+Script kiểm tra OpenAPI, JSON Schema, ví dụ sự kiện, tham chiếu nội bộ AsyncAPI
+và khả năng biên dịch protobuf. Để kiểm tra AsyncAPI bằng parser riêng, chạy
+thêm các lệnh sau với Node.js.
 
-## Quy trình làm việc nhóm
+```sh
+npm install --no-save @asyncapi/parser@3.6.3
+node scripts/validate-asyncapi.cjs
+```
 
-- Đặt bộ này vào một repo `ds03-contracts` hoặc thư mục `contracts/` trong monorepo.
-- Các thành viên cùng pin tag `v1.0.0`; tạo mock theo contract rồi viết service song song.
-- Đổi ý nghĩa field, bỏ field, thay enum hoặc trạng thái phải review liên service.
-- Chỉ thêm protobuf field với số mới; không tái sử dụng số đã xóa, phải `reserved` số/tên đó.
-- Thay đổi không tương thích: REST `/v2`, protobuf package `v2`, Kafka topic `.v2`.
-- Không đưa JWT, secret hay mật khẩu thật vào payload ví dụ hoặc repository.
+Để kiểm tra hành vi khi các backend chạy cùng Kafka và PostgreSQL, dùng
+[runner tích hợp](../deploy/README.md#kiểm-thử-tích-hợp).
 
-Nguồn định dạng: https://spec.openapis.org/oas/v3.1.0 ; https://www.asyncapi.com/docs/reference/specification/v3.0.0 ; https://protobuf.dev/programming-guides/proto3/ .
+## Sinh mã gRPC
+
+Matching có script sinh mã Python từ proto `common` và `driver`. Chạy từ
+thư mục gốc repo với môi trường Python của Matching đã cài
+[requirements.lock.txt](../src/BE/matching-service/requirements.lock.txt).
+
+```sh
+python src/BE/matching-service/scripts/generate_proto.py
+```
+
+Script đặt stub dưới `src/BE/matching-service/generated/`. Với các proto
+khác, đặt `proto/` làm import root khi gọi `grpc_tools.protoc`. Khi dùng Java,
+build từ [Maven reactor](../src/BE/pom.xml) của backend để dùng cấu hình sinh mã
+đã khai báo trong repo. Thay đổi giao kèo ở file `.proto` rồi sinh lại stub.
+
+## Thay đổi giao kèo
+
+- Review cùng các bên gửi và nhận trước khi đổi kiểu, ý nghĩa field hoặc enum.
+- Cấp số field protobuf mới cho field mới. Đánh dấu `reserved` cho số và tên
+  của field đã bỏ.
+- Với thay đổi không tương thích, lập phiên bản REST, protobuf hoặc Kafka
+  thích hợp. Cập nhật ví dụ và chạy lại các bộ kiểm tra liên quan.
+- Dùng UUID, địa chỉ và credential mẫu trong ví dụ. Quản lý secret theo từng
+  môi trường.

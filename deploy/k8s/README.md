@@ -1,19 +1,20 @@
-# Triển khai Ride Hailing lên Kubernetes
+# Triển khai DS03 lên Kubernetes
 
 Bộ cấu hình này triển khai frontend, User, Driver, Pricing, Trip, Matching,
-Redis, Kafka và 5 cụm PostgreSQL. Kafka dùng Strimzi; PostgreSQL dùng
-CloudNativePG. Chưa có Payment Service hoặc Notification Service trong repo;
-topic cho chúng vẫn được tạo, nhưng thanh toán thật chưa được xử lý.
+Redis, Kafka và 5 cụm PostgreSQL. Strimzi quản lý Kafka, CloudNativePG quản
+lý PostgreSQL và Ingress NGINX đưa request web vào frontend. Payment và
+Notification hiện có giao kèo Kafka để tích hợp tiếp. Để chạy trên máy cá
+nhân, xem [README Docker Compose](../README.md).
 
 Các ví dụ bên dưới dùng **Bash trên Ubuntu 24.04/Linux**, chạy từ thư mục gốc
 repo. Script `.sh` gọi Python 3 và chỉ dùng thư viện chuẩn; không cần PowerShell
 hoặc PyYAML để build/render. Các script `.ps1` vẫn được giữ cho máy Windows.
 
-Máy thực hiện bước build cần Docker và Buildx; máy render/triển khai cần Python 3,
-kubectl và Helm. Có thể build trên máy riêng hoặc CI rồi push image lên registry,
-không bắt buộc cài Docker lên tất cả worker Kubernetes.
+Máy thực hiện bước build cần Docker và Buildx. Máy render và triển khai cần
+Python 3, kubectl và Helm. Có thể build trên máy riêng hoặc CI rồi push image
+lên registry để các worker kéo image.
 
-## Kiến trúc và yêu cầu
+## Kiến trúc và điều kiện
 
 - Operator ở namespace riêng: `cnpg-system`, `strimzi-system`.
 - Workload, Kafka, PostgreSQL và Secret ở `rhds`. Cùng namespace giúp dùng trực
@@ -36,17 +37,19 @@ và Kubernetes 1.34. Ingress dùng API chuẩn `networking.k8s.io/v1`.
 Xác nhận phiên bản Kubernetes của cụm trước
 khi cài operator; CloudNativePG 1.30 hỗ trợ Kubernetes 1.34–1.36.
 
-| Thành phần | `dev` | `ha` |
-|---|---|---|
-| Mỗi cụm PostgreSQL | 1 instance | 3 instance, tách worker |
-| Kafka | 1 broker/controller | 3 controller + 3 broker, tách worker trong mỗi pool |
-| Topic | 3 partition, RF=1, min ISR=1 | 3 partition, RF=3, min ISR=2 |
-| User/Driver/Pricing/Trip/FE | 1 replica | 2 replica, có PDB |
-| Matching | 1 replica, Recreate | 1 replica, Recreate |
-| Redis/token refresher | 1 replica | 1 replica |
+## Chọn profile
 
-PostgreSQL ở profile `ha` chờ xác nhận từ ít nhất 1 synchronous standby.
-Nếu không còn standby đáp ứng, ghi sẽ chờ để ưu tiên độ bền dữ liệu.
+| Thành phần | `dev` | `lab` | `ha` |
+| --- | --- | --- | --- |
+| Mỗi cụm PostgreSQL | 1 instance | 3 instance, ưu tiên khác worker | 3 instance, tách worker |
+| Kafka | 1 node kiêm broker và controller | 3 controller + 3 broker, ưu tiên khác worker trong mỗi pool | 3 controller + 3 broker, tách worker trong mỗi pool |
+| Topic | 3 partition, RF 1, min ISR 1 | 3 partition, RF 3, min ISR 2 | 3 partition, RF 3, min ISR 2 |
+| User, Driver, Pricing, Trip, frontend | 1 replica | 2 replica, có PDB | 2 replica, có PDB |
+| Matching | 1 replica, Recreate | 1 replica, Recreate | 1 replica, Recreate |
+| Redis, token refresher | 1 replica mỗi workload | 1 replica mỗi workload | 1 replica mỗi workload |
+
+PostgreSQL ở `lab` và `ha` chờ ít nhất một standby đồng bộ xác nhận.
+Ghi dữ liệu có thể chờ khi mất standby đủ điều kiện.
 
 `ha` cần ít nhất 3 worker có thể schedule workload và đủ tài nguyên. Một control
 plane còn taint `NoSchedule` không được tính là worker khả dụng. Chỉ riêng
@@ -61,10 +64,9 @@ Nó không mở taint của control plane và không bảo đảm HA khi mất m
 Vẫn cần đủ CPU/RAM và storage cho tất cả Pod. Muốn cách ly replica theo node
 như profile `ha`, thêm worker thứ ba.
 
-Chọn profile trước khi tạo cụm dữ liệu. Hai profile phục vụ khởi tạo mới;
-không apply `ha` đè lên Kafka `dev` đang có dữ liệu để coi đó là một quy trình
-nâng cấp. Chuyển node roles và tăng topic replication factor cần kế hoạch
-migration/reassignment riêng theo phiên bản Strimzi đang chạy.
+Chọn profile trước khi tạo cụm dữ liệu. Để chuyển Kafka đang có dữ liệu từ
+`dev` sang một profile nhiều node, lập kế hoạch migration và phân bổ lại
+bản sao topic theo phiên bản Strimzi đang chạy.
 
 `lab` chỉ nới scheduling so với `ha`, giữ nguyên tên resource, vai trò, số replica
 và PVC. Nó phù hợp xử lý trường hợp `ha` đang Pending trên cụm chỉ có 2 worker;
@@ -133,33 +135,31 @@ khác chưa truy cập được image đó cho tới khi bạn push lên registr
 Registry mặc định của cả script Bash/Python và PowerShell là
 `docker.io/luongngocvu`; vẫn có thể ghi đè bằng `--registry`/`-Registry`.
 
-## 3. Render theo thông số cụm với Ingress NGINX
+## 3. Render cấu hình cho cụm
 
-Lấy tên StorageClass và IngressClass thực tế trước:
+Lấy tên StorageClass và IngressClass thực tế trước. Ví dụ dùng `lab` cho
+cụm có một control plane và hai worker:
 
 ```bash
 kubectl get storageclass
 kubectl get ingressclass
 
+PROFILE=lab
+RENDER_DIR="deploy/k8s/.rendered/$PROFILE"
+
 bash deploy/k8s/scripts/render.sh \
   --registry docker.io/luongngocvu \
   --tag k8s-001 \
-  --profile ha \
+  --profile "$PROFILE" \
   --storage-class YOUR_STORAGE_CLASS \
   --domain ride.example.com \
   --ingress-class nginx
 ```
 
-Registry đã điền theo Docker Hub của nhóm; ví dụ image là
-`docker.io/luongngocvu/user-service:k8s-001`. Thay StorageClass và domain bằng giá
-trị thực tế. Nếu IngressClass của
-cụm có tên khác `nginx`, truyền tên đó qua `--ingress-class`. Dùng
-cùng registry/tag đã build ở bước 2. Đổi `--profile dev` để thử với ít tài nguyên.
-Với 1 controller bị taint và 2 worker, dùng `--profile lab`; file được sinh trong
-`deploy/k8s/.rendered/lab/`.
-Bỏ `--storage-class` nếu muốn dùng
-StorageClass mặc định của cụm. StorageClass phải được chọn trước khi tạo PVC;
-không sửa storageClass của PVC đã có bằng cách apply lại.
+Thay StorageClass, domain và IngressClass bằng giá trị thực tế. Dùng cùng
+registry và tag đã build ở bước 2. Đặt `PROFILE=dev` cho cụm cài thử nhỏ hoặc
+`PROFILE=ha` khi đáp ứng các điều kiện trên. Bỏ `--storage-class` nếu dùng
+StorageClass mặc định của cụm. Chọn StorageClass trước khi tạo PVC.
 
 Luồng truy cập sau khi triển khai:
 
@@ -180,7 +180,7 @@ Ingress này. `--domain` được dùng cho cả host routing và TLS; bước 5
 `--image-pull-secret` áp dụng cho Deployment và migration Job, gồm cả token refresher.
 Secret phải tồn tại trong namespace đó trước khi các Pod bắt đầu pull image.
 
-Kết quả nằm trong `deploy/k8s/.rendered/ha/`:
+Kết quả nằm trong `$RENDER_DIR`.
 
 - `infra.yaml`: PostgreSQL, Kafka, đủ 9 topic, Kafka users, Redis và token refresher.
 - `migrations.yaml`: SQL ConfigMap và 5 migration Jobs.
@@ -197,7 +197,7 @@ Có thể kiểm tra offline trước khi dùng Kubernetes API:
 # Nếu máy chưa có Python/venv: sudo apt install python3 python3-venv
 python3 -m venv deploy/k8s/.rendered/validation-venv
 deploy/k8s/.rendered/validation-venv/bin/python -m pip install -r deploy/k8s/requirements-validation.txt
-deploy/k8s/.rendered/validation-venv/bin/python deploy/k8s/scripts/validate.py --download-schemas --profile ha
+deploy/k8s/.rendered/validation-venv/bin/python deploy/k8s/scripts/validate.py --download-schemas --profile "$PROFILE"
 ```
 
 Lần đầu cần Internet để tải schema chính thức. Những lần sau dùng cache.
@@ -207,19 +207,22 @@ trên cụm thật. Có thể chạy `kubectl apply --dry-run=server -f <file>` 
 
 ## 4. Tạo Secret và triển khai theo thứ tự
 
+Dùng `RENDER_DIR` ở bước 3. Khi mở terminal khác, đặt lại biến này về đúng
+thư mục render của profile đã chọn.
+
 ```bash
 bash deploy/k8s/scripts/new-secrets.sh
-kubectl apply -f deploy/k8s/.rendered/ha/infra.yaml
+kubectl apply -f "$RENDER_DIR/infra.yaml"
 kubectl -n rhds wait --for=condition=Ready clusters.postgresql.cnpg.io --all --timeout=900s
 kubectl -n rhds wait --for=condition=Ready kafka/rhds-kafka --timeout=900s
 kubectl -n rhds wait --for=condition=Ready kafkatopics.kafka.strimzi.io --all --timeout=300s
 kubectl -n rhds wait --for=condition=Ready kafkausers.kafka.strimzi.io --all --timeout=300s
 kubectl -n rhds rollout status deployment/service-token-refresher --timeout=300s
 
-kubectl apply -f deploy/k8s/.rendered/ha/migrations.yaml
+kubectl apply -f "$RENDER_DIR/migrations.yaml"
 kubectl -n rhds wait --for=condition=Complete job/user-schema-v1 job/driver-schema-v1 job/pricing-schema-v1 job/trip-schema-v1 job/matching-schema-v1 --timeout=900s
 
-kubectl apply -f deploy/k8s/.rendered/ha/apps.yaml
+kubectl apply -f "$RENDER_DIR/apps.yaml"
 kubectl -n rhds rollout status deployment/user-service --timeout=600s
 kubectl -n rhds rollout status deployment/driver-service --timeout=600s
 kubectl -n rhds rollout status deployment/pricing-service --timeout=600s
@@ -228,8 +231,9 @@ kubectl -n rhds rollout status deployment/matching-service --timeout=600s
 kubectl -n rhds rollout status deployment/frontend --timeout=300s
 ```
 
-Chỉ chuyển sang bước sau khi lệnh trước thành công. Nếu dùng `dev`, đổi đường
-dẫn `.rendered/ha` thành `.rendered/dev`; nếu dùng `lab`, đổi thành `.rendered/lab`.
+Chỉ chuyển sang bước sau khi lệnh trước thành công. Nếu bước chờ `Ready` hoặc
+`Complete` hết thời gian, dùng `kubectl describe` và `kubectl logs` để
+kiểm tra tài nguyên tương ứng trước khi tiếp tục.
 
 CloudNativePG tự tạo password riêng và Secret `<service>-pg-app` cho mỗi DB;
 ứng dụng kết nối `<service>-pg-rw` với TLS `verify-full` và CA của cụm đó.
@@ -252,7 +256,7 @@ certificate do nhóm quản lý hoặc cert-manager:
 
 ```bash
 kubectl -n rhds create secret tls rhds-web-tls --cert=fullchain.pem --key=privkey.pem
-kubectl apply -f deploy/k8s/.rendered/ha/edge.yaml
+kubectl apply -f "$RENDER_DIR/edge.yaml"
 kubectl -n rhds get ingress rhds-web
 kubectl -n rhds describe ingress rhds-web
 ```
@@ -266,9 +270,10 @@ Trước khi mở Ingress, có thể thử trên máy local:
 kubectl -n rhds port-forward service/frontend 5173:80
 ```
 
-Mở `http://localhost:5173`. Database Kubernetes mới không tự chứa các tài khoản
-demo trong Docker hoặc dữ liệu Supabase. Đăng ký tài khoản mới hoặc lập kế hoạch
-dump/restore dữ liệu trước khi chuyển môi trường; không tự động chuyển DB cũ.
+Mở [localhost:5173](http://localhost:5173/). Database Kubernetes mới khởi
+tạo schema riêng. Đăng ký tài khoản trên môi trường đang thử hoặc lập kế
+hoạch dump/restore khi cần chuyển dữ liệu. Dùng tài khoản quản trị đã được cấp
+vai trò để duyệt hồ sơ tài xế.
 
 Kiểm tra: đăng ký/đăng nhập → tạo driver và xe → admin duyệt → driver bật nhận
 chuyến/GPS → passenger đặt → driver nhận/đến/bắt đầu/hoàn thành. Kiểm tra thêm
@@ -356,6 +361,22 @@ kubectl -n rhds rollout status deployment/service-token-refresher --timeout=300s
 Sau đó tiếp tục bước 4 với đường dẫn `.rendered/lab/migrations.yaml` và
 `.rendered/lab/apps.yaml`. Nếu có Pod Pending mới, đọc event mới nhất để phân
 biệt thiếu tài nguyên, volume topology hay ràng buộc scheduling còn lại.
+
+### Kafka chưa sẵn sàng
+
+```bash
+kubectl -n rhds get kafka,kafkanodepool,kafkatopic,kafkauser
+kubectl -n rhds get pods -l strimzi.io/cluster=rhds-kafka -o wide
+kubectl -n rhds get pvc
+kubectl -n rhds get events --sort-by=.lastTimestamp
+```
+
+Với Pod `Pending`, dùng `kubectl -n rhds describe pod TEN_POD` để đọc lý do
+scheduling và sự kiện gắn volume. Với Pod khởi động lại, dùng
+`kubectl -n rhds logs TEN_POD --previous` để đọc log lần chạy trước. Ở
+`lab` và `ha`, phân vùng cần ít nhất hai bản sao đồng bộ để nhận ghi với
+`acks=all`. Tiếp tục migration và rollout sau khi các bước chờ ở mục 4
+đều thành công.
 
 ## Giới hạn cần biết
 

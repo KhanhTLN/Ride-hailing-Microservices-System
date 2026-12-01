@@ -1,8 +1,8 @@
 # ride. Frontend
 
-React + TypeScript + Vite, tiếng Việt, responsive desktop/mobile. Mã FE nằm hoàn
-toàn trong `src/FE`. Giao diện chính: **http://localhost:5173/**.
-Trang `http://localhost:8083/maps/` vẫn là trang thử nghiệm bản đồ trước đây.
+Giao diện đặt xe tiếng Việt cho máy tính và điện thoại, dùng React, TypeScript và
+Vite. Giao diện chính mở tại [localhost:5173](http://localhost:5173/).
+Pricing có [trang thử nghiệm bản đồ riêng](http://localhost:8083/maps/).
 
 ## Chạy bằng Docker
 
@@ -28,33 +28,38 @@ FE được build thành static assets, phục vụ bằng Nginx. Proxy cùng or
 | `/backend/pricing/` | `pricing-service:8083` |
 
 Nginx phân giải lại hostname Docker, giữ query string, Authorization và các
-header idempotency/correlation. Không phụ thuộc gateway Nginx cũ trong `src/BE/api-gateway`.
-Đổi cổng FE qua `FE_HTTP_PORT` trong `deploy/.env` và truyền `--env-file deploy/.env`.
+header idempotency/correlation. Đổi cổng FE qua `FE_HTTP_PORT` trong
+`deploy/.env` và truyền `--env-file deploy/.env`. Xem cách khởi tạo stack và
+cấp tài khoản quản trị trong [README Docker Compose](../../deploy/README.md).
+Trên Kubernetes, [Ingress NGINX](../../deploy/k8s/README.md) chuyển request vào
+frontend và giữ nguyên các prefix này.
 
 ## Phát triển local
 
-Cần Node.js 24, đã thử trên Windows/PowerShell và Docker Linux:
+Cần Node.js 24 và backend đang chạy. Từ thư mục gốc repo, dùng PowerShell:
 
 ```powershell
 cd src/FE
 npm.cmd ci
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 npm.cmd run dev
 ```
 
-Vite proxy tới các cổng backend trên localhost. `.env` chỉ chứa URL backend,
-không chứa JWT secret, password DB hoặc service token. Nếu Docker FE đang giữ
-cổng 5173, chạy dev bằng `npm.cmd run dev -- --port 5174`.
+Trên Linux hoặc macOS, dùng `npm ci` và `npm run dev`. Chép
+[`.env.example`](.env.example) sang `.env` nếu cần cấu hình địa chỉ backend.
+Vite proxy tới các cổng backend trên localhost. `.env` của frontend chỉ chứa
+URL backend. Nếu Docker FE đang giữ cổng 5173, thêm `-- --port 5174` vào lệnh dev.
 
 ## Các luồng
 
 - **Tài khoản:** đăng ký PASSENGER/DRIVER; đăng nhập, hiện lỗi tại form, xem/ẩn mật
   khẩu, khôi phục phiên khi reload, refresh access token, đăng xuất. Đăng ký ADMIN
   công khai không được hỗ trợ; dùng tài khoản quản trị đã được cấp quyền.
-- **Hành khách:** nhập địa chỉ → chọn gợi ý Photon → chọn xe → tuyến OSRM + quote
-  120 giây → đặt chuyến → theo dõi SEARCHING/DRIVER_OFFERED/ACCEPTED/ARRIVED/
-  IN_PROGRESS/COMPLETED. Hủy trước khi bắt đầu, nêu lý do; xem lịch sử; thử thanh
-  toán lại khi backend trả FAILED. Chặn đặt thêm khi có chuyến đang hoạt động.
+- **Hành khách** nhập địa chỉ, chọn gợi ý Photon và loại xe, xem tuyến OSRM
+  và báo giá 120 giây rồi đặt chuyến. UI theo dõi từ `SEARCHING` đến khi
+  hoàn tất. Hành khách có thể hủy trước khi bắt đầu, xem lịch sử và gửi lệnh
+  thử lại thanh toán khi backend trả `FAILED`. Khi có chuyến đang hoạt
+  động, giao diện chặn việc đặt thêm.
 - **Tài xế:** tạo hồ sơ GPLX → thêm/sửa xe → chờ admin duyệt → cho phép GPS và
   bật nhận chuyến → cập nhật vị trí/heartbeat → nhận hoặc từ chối lời mời → đến
   điểm đón → bắt đầu → hoàn thành. Phiên định vị tồn tại khi chuyển giữa các trang
@@ -70,9 +75,10 @@ Autocomplete gọi Photon, không gọi public Nominatim. Xem
 [Photon](https://github.com/komoot/photon),
 [chính sách Nominatim](https://operations.osmfoundation.org/policies/nominatim/).
 
-Map là Leaflet + OSM, có attribution, không tải trước/offline. Nếu nền trống do
-DNS, xem hướng dẫn trong `deploy/README.md`. OSRM hiện dùng driving graph cho cả
-xe máy/ô tô, ETA chưa có giao thông trực tiếp. Phí chuyến lấy từ quote backend.
+Map dùng Leaflet và tile OpenStreetMap kèm attribution. Nếu nền trống do DNS,
+xem [cách chẩn đoán bản đồ](../../deploy/README.md#bản-đồ-và-báo-giá). OSRM
+hiện dùng driving graph cho cả xe máy và ô tô. ETA dựa vào dữ liệu định tuyến.
+Phí chuyến lấy từ báo giá backend.
 
 ## Đồng bộ và chống gửi trùng
 
@@ -81,7 +87,9 @@ khi đổi trang. UI chỉ chuyển bước sau khi đọc trạng thái backend
 `expected_version`, offer dùng thêm `attempt_id`/`reservation_id`. Ghi lệnh đang
 chờ, body, key và operation ID vào sessionStorage để tiếp tục sau reload. Lỗi
 transport/5xx giữ nguyên lệnh cho lần thử lại, không sinh thao tác mới tự động.
-Quote hết hạn được cấp key mới; một quote đã chấp nhận giữ nguyên giá.
+Báo giá hết hạn được cấp key mới. Chuyến giữ giá đã chấp nhận. Sau khi chuyến
+bị hủy, hành khách có thể đặt lại cùng hai địa chỉ và loại xe. Lượt đặt mới có
+báo giá, khóa tạo chuyến và trip ID mới.
 
 Access token chỉ ở bộ nhớ; refresh token ở **sessionStorage theo tab**, không dùng
 localStorage. Nhiều request 401 trong một tab dùng chung một lần refresh. Đăng
@@ -93,8 +101,9 @@ Giới hạn theo backend hiện có: Payment/Notification Service chưa có tro
 FE không tạo kết quả thanh toán giả. Không có API để hành khách đọc GPS tài xế,
 nên trang theo dõi hiển thị trạng thái và tuyến, chưa có marker tài xế di chuyển
 trực tiếp. Lịch sử hiển thị tối đa 100 chuyến theo API, không giả lập pagination.
-GPS cần localhost hoặc HTTPS và quyền định vị của người dùng. Đóng tab/dừng GPS
-sẽ ngừng heartbeat, backend loại vị trí cũ theo TTL. Chưa có API quên mật khẩu.
+GPS cần localhost hoặc HTTPS và quyền định vị của người dùng. Đóng tab hoặc
+dừng GPS sẽ ngừng cập nhật hiện diện; backend loại vị trí cũ theo TTL. Chưa có
+API quên mật khẩu.
 
 ## Cấu trúc
 
@@ -120,9 +129,16 @@ sẽ ngừng heartbeat, backend loại vị trí cũ theo TTL. Chưa có API qu�
 # Trong src/FE:
 npm.cmd run build
 npm.cmd test
-# Docker FE hoặc Vite phải đang chạy ở cổng 5173. Mặc định dùng Edge đã cài.
+# Khởi động Docker FE hoặc Vite trước khi chạy. Dùng Edge đã cài.
 npm.cmd run test:e2e
-# Nếu chưa có Edge, cài browser theo hướng dẫn Playwright hoặc sửa channel ở config.
+```
+
+Playwright dùng Edge và mặc định gọi `http://127.0.0.1:5173`. Đặt
+`FE_TEST_URL` nếu dùng cổng khác. Ví dụ PowerShell:
+
+```powershell
+$env:FE_TEST_URL = "http://127.0.0.1:5174"
+npm.cmd run test:e2e
 ```
 
 Unit tests kiểm tra refresh đồng thời, chống sống lại phiên sau logout,
@@ -142,7 +158,7 @@ Remove-Item Env:FE_LIVE_TEST
 Test tạo tài khoản riêng, tạm promote **đúng tài khoản test mới tạo** qua SQL để
 có admin duyệt hồ sơ (đây là fixture, không phải quyền tự nâng cấp trong FE).
 Sau đó thao tác qua UI thật: đăng ký, hồ sơ/xe, duyệt, GPS, gợi ý, báo giá, đặt,
-Matching tự động, nhận/đón/bắt đầu/hoàn thành và lịch sử. Không inject Matching
-hoặc Payment event. Cuối test hạ admin về PASSENGER, revoke token test, chuyển
+Matching tự động, hủy và đặt lại cùng hành trình, nhận/đón/bắt đầu/hoàn thành
+và lịch sử. Cuối test hạ admin về PASSENGER, revoke token test, chuyển
 tài xế offline và xử lý chuyến còn dang dở; giữ các bản ghi để đối chiếu.
 Artifacts ở `test-results/`, không commit. Chỉ dùng tài khoản test khi bật trace.
